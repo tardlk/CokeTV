@@ -92,7 +92,7 @@ export default {
 
 可按需要添加 `async init(ctx, extend)`、`home(ctx, filter)`、`homeVod(ctx)`、`category(ctx, tid, pg, filter, extend)`、`search(ctx, wd, quick, pg)`、`detail(ctx, id)`、`play(ctx, flag, id, flags)`、`proxy(ctx, params)`、`action(ctx, name, value)`。返回 TVBox 对象结构；详情含 `vod_play_from/vod_play_url`。宿主对多个详情 ID 逐一调用并合并。
 
-网络与解析使用 `ctx.req`、`ctx.pdfh/pdfa/pd/pdfl` 等标准 API，CryptoJS 等库及纯工具由官方运行库提供。`ctx.store` 按实例持久化到 `runtime/data/drpy3/`，worker 重启后保留；删除脚本时一并清理关联源的此缓存。多清晰度 `urls` 数组完整保留，并将第一个地址提供给共享网页/Emby 播放流程。
+网络与解析使用 `ctx.req`、`ctx.pdfh/pdfa/pd/pdfl` 等标准 API，CryptoJS 等库及纯工具由官方运行库提供。`ctx.store` 按实例持久化到 `runtime/data/drpy3/`，worker 重启后保留；删除脚本时一并清理关联源的此缓存。多清晰度 `urls` 数组完整保留，并将第一个地址提供给共享网页/Emby 播放流程。同一影视详情可以包含多个115/光鸭分享版本，宿主最多读取8个分享、同时展开2个；失效或无视频的版本会跳过并记录日志，可用线路及原先顺序保留。全部版本均不可用时返回明确错误。客户端取消后不再启动剩余分享，共用的在途目录读取继续供后续请求复用。
 
 后台不提供独立“设置”页面；源参数与本源 ENV 仍在各源编辑页配置。已有全局默认 ENV、解析器/直播与后台策略保留兼容，不会因删除页面清空。扩展参数通过 `init(ctx, extend)` 传入；`ENV.get/set/delete` 提供本源变量读写，未定义时回退全局值。
 

@@ -76,7 +76,7 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
     });
     await backups.start();
     const auth = await createAuth(store);
-    const netdisk = await NetdiskService.create(store.directory, netdiskRequest, guangyaRequest);
+    const netdisk = await NetdiskService.create(store.directory, netdiskRequest, guangyaRequest, record => runner.log(record));
     const executor = createSourceExecutor({store, runner, netdisk});
     const playback = createPlaybackSessions();
     // 派生票据（HLS 子清单/KEY/MAP/分片、源代理目标）只能继承父票据的 egress，

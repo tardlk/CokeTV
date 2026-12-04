@@ -5,6 +5,7 @@ import {Pan115, parse115Share, LOGIN_DEVICES} from './pan115.js';
 import {Guangya, parseGuangyaShare} from './guangya.js';
 import {GuangyaAccountStore} from './guangya-account.js';
 import {sourceAbortError} from '../source-queue.js';
+import {activityFields} from '../activity.js';
 
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), {statusCode});
 const safeName = name => String(name || '视频').replace(/[$#]/g, ' ').slice(0, 300);
@@ -18,16 +19,17 @@ function shareURL(value) {
     try { parseGuangyaShare(url); return url; } catch { return null; }
 }
 export class NetdiskService {
-    constructor(accounts, pan, guangyaAccounts, guangya) {
+    constructor(accounts, pan, guangyaAccounts, guangya, log = () => {}) {
         this.accounts = accounts; this.pan = pan; this.inflight = new Map();
+        this.log = log;
         this.guangyaAccounts = guangyaAccounts; this.guangya = guangya;
         this.refs = new LRUCache({max: 50000, maxSize: 64 * 1024 * 1024, ttl: 12 * 3600000, sizeCalculation: value => Buffer.byteLength(JSON.stringify(value))});
         this.shares = new LRUCache({max: 200, maxSize: 32 * 1024 * 1024, ttl: 10 * 60000, sizeCalculation: value => Buffer.byteLength(JSON.stringify(value))});
     }
-    static async create(directory, request, guangyaRequest) {
+    static async create(directory, request, guangyaRequest, log) {
         const accounts = await new NetdiskAccountStore(directory).init();
         const guangyaAccounts = await new GuangyaAccountStore(directory).init();
-        return new NetdiskService(accounts, new Pan115({accounts, request}), guangyaAccounts, new Guangya({accounts: guangyaAccounts, request: guangyaRequest}));
+        return new NetdiskService(accounts, new Pan115({accounts, request}), guangyaAccounts, new Guangya({accounts: guangyaAccounts, request: guangyaRequest}), log);
     }
     status() { return this.accounts.status(); }
     current(revision) {
@@ -86,30 +88,58 @@ export class NetdiskService {
         if (!this.current(entry.revision)) throw fail('网盘账号已更新，请刷新影片详情', 409);
         return {parse: 0, url: media.url, header: media.headers, netdiskRevision: entry.revision, netdiskFileName: entry.file.name};
     }
-    async expand(result, source) {
+    async expand(result, source, {signal, activity} = {}) {
         let value = result;
         if (typeof result === 'string') { try { value = JSON.parse(result); } catch { return result; } }
         const list = Array.isArray(value?.list) ? value.list : value?.vod_play_url ? [value] : Array.isArray(value) ? value : null;
         if (!list) return result;
-        let count = 0, changed = false;
-        const expanded = [];
-        for (const vod of list) {
-            if (typeof vod?.vod_play_url !== 'string') { expanded.push(vod); continue; }
-            const lines = vod.vod_play_url.split('$$$'), next = [];
-            for (const line of lines) {
-                const episodes = [];
+        const jobs = [];
+        const plans = list.map(vod => {
+            if (typeof vod?.vod_play_url !== 'string') return {vod};
+            const names = String(vod.vod_play_from || '').split('$$$');
+            const lines = vod.vod_play_url.split('$$$').map((line, index) => {
+                const plan = {name: names[index] || '', shared: false, entries: []};
                 for (const episode of line.split('#')) {
                     const separator = episode.indexOf('$'), raw = separator < 0 ? episode : episode.slice(separator + 1), url = shareURL(raw);
-                    if (!url) { episodes.push(episode); continue; }
-                    if (++count > 8) throw fail('本次影片详情中的网盘分享过多，请缩小范围', 413);
-                    const files = await this.files(source, url);
-                    episodes.push(...files.map(file => `${file.name}$${file.reference}`)); changed = true;
+                    if (!url) { plan.entries.push({episodes: [episode]}); continue; }
+                    if (jobs.length >= 8) throw fail('本次影片详情中的网盘分享过多，请缩小范围', 413);
+                    const entry = {episodes: []}; plan.shared = true; plan.entries.push(entry);
+                    jobs.push({entry, url});
                 }
-                next.push(episodes.join('#'));
+                return plan;
+            });
+            return {vod, lines};
+        });
+        if (!jobs.length) return result;
+        let cursor = 0;
+        // Only the selected title is expanded, at most two shares at once.
+        // A failed version must not hide the other provider or good versions.
+        await Promise.all(Array.from({length: Math.min(2, jobs.length)}, async () => {
+            while (cursor < jobs.length && !signal?.aborted) {
+                const index = cursor++, job = jobs[index];
+                let provider = '115'; try { parse115Share(job.url); } catch { provider = '光鸭'; }
+                const started = Date.now();
+                try {
+                    const files = await this.files(source, job.url);
+                    if (!files.length) throw fail('分享中没有视频文件', 404);
+                    job.entry.episodes = files.map(file => `${file.name}$${file.reference}`);
+                } catch (error) { job.error = error; }
+                this.log({...activityFields(activity), source, category: 'netdisk', event: 'netdisk.expand', provider,
+                    level: job.error ? 'warn' : 'info', outcome: job.error ? 'error' : 'ok', durationMs: Date.now() - started,
+                    recordCount: job.entry.episodes.length,
+                    message: `网盘版本展开 · ${provider} · 分享 ${index + 1} · ${job.error ? `读取失败（${Number(job.error.statusCode) || 502}），已跳过` : job.entry.episodes.length + ' 个视频'}`});
             }
-            expanded.push({...vod, vod_play_url: next.join('$$$')});
-        }
-        if (!changed) return result;
+        }));
+        if (signal?.aborted) throw sourceAbortError(signal);
+        let playable = false;
+        const expanded = plans.map(({vod, lines}) => {
+            if (!lines) return vod;
+            const remaining = lines.map(line => ({...line, episodes: line.entries.flatMap(entry => entry.episodes).filter(Boolean)}))
+                .filter(line => line.episodes.length || !line.shared);
+            if (remaining.some(line => line.episodes.length)) playable = true;
+            return {...vod, vod_play_from: remaining.map(line => line.name).join('$$$'), vod_play_url: remaining.map(line => line.episodes.join('#')).join('$$$')};
+        });
+        if (!playable) throw jobs.find(job => job.error)?.error || fail('分享中没有视频文件', 404);
         const output = Array.isArray(value?.list) ? {...value, list: expanded} : Array.isArray(value) ? expanded : expanded[0];
         return typeof result === 'string' ? JSON.stringify(output) : output;
     }
@@ -118,7 +148,7 @@ export class NetdiskService {
         if (operation === 'api' && this.isReference(query.play)) return this.resolve(query.play, resolved.instance.id, {userAgent: env.mediaUserAgent});
         const result = await runner.run({engine: resolved.script.engine, file: resolved.file, instanceId: resolved.instance.id}, query, env, operation);
         if (env?.signal?.aborted) throw sourceAbortError(env.signal);
-        return operation === 'api' && query.ac === 'detail' && query.ids !== undefined ? this.expand(result, resolved.instance.id) : result;
+        return operation === 'api' && query.ac === 'detail' && query.ids !== undefined ? this.expand(result, resolved.instance.id, env) : result;
     }
     register(app) {
         app.get('/admin/netdisk', async () => ({providers: [{id: '115', name: '115 网盘', ...this.status()}, {id: 'guangya', name: '光鸭云盘', ...this.guangyaAccounts.status()}]}));
