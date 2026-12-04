@@ -37,6 +37,7 @@ import {sourceOperation} from './source-operation.js';
 import {listenApp} from './listen.js';
 import {createSourceExecutor} from './home-cache.js';
 import {createHotBanner} from './hot-banner.js';
+import {sourceRequestSignals} from './source-queue.js';
 
 dotenv.config();
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), {statusCode});
@@ -83,6 +84,7 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
     const proxyMint = (headers, scope = {}) => createChildMint(playback, headers, scope);
     let catSubscriptions;
     const app = Fastify({logger: false, bodyLimit: 8 * 1024 * 1024, trustProxy: process.env.TRUST_PROXY === '1', routerOptions: {maxParamLength: 4096}});
+    sourceRequestSignals(app);
     activity.hooks(app, request => request.headers['x-drpy-runtime'] === runner.internalKey);
     app.decorate('activity', activity);
     await app.register(formbody);
@@ -149,7 +151,7 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
     app.addHook('onClose', async () => { backups.close(); runner.close(); executor.close(); activity.close(); await logSink.flush(); });
     netdisk.register(app);
     const baseUrl = requestOrigin;
-    const contextFor = (request, instance, script, extra) => ({...buildContext(baseUrl(request), instance, script, extra), activity: activity.bind(request, instance), sourceEnvPath: store.state.instances.some(s => s.id === instance.id) ? store.sourceEnvPath(instance.id) : null, localPort: app.server.address()?.port || Number(process.env.PORT) || 54058});
+    const contextFor = (request, instance, script, extra) => ({...buildContext(baseUrl(request), instance, script, extra), signal: request.sourceSignal, activity: activity.bind(request, instance), sourceEnvPath: store.state.instances.some(s => s.id === instance.id) ? store.sourceEnvPath(instance.id) : null, localPort: app.server.address()?.port || Number(process.env.PORT) || 54058});
     // 默认出口取最严的 publicTargetGuard：任何忘记显式传 guard 的调用点都必须
     // 退化为公开出口，而不是悄悄获得 trusted。可信调用点显式传 trustedTargetGuard。
     const serveMedia = async (request, reply, target, headers, suppliedToken, mint, wrapUrl, guard = publicTargetGuard) => {
@@ -341,11 +343,16 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
     // non-navigation sources are queried; failures and timeouts are partial.
     const AGGREGATE_LIMIT = 12, AGGREGATE_TIMEOUT = 6000, AGGREGATE_CACHE_MS = 30000;
     const aggregateCache = new Map();
-    const searchWithTimeout = (promise, timeout) => {
+    const searchWithTimeout = (load, timeout, parentSignal) => {
         let timer;
+        const controller = new AbortController();
+        const signal = parentSignal ? AbortSignal.any([parentSignal, controller.signal]) : controller.signal;
         return Promise.race([
-            promise,
-            new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('搜索超时'), {statusCode: 504})), timeout); }),
+            load(signal),
+            new Promise((_, reject) => { timer = setTimeout(() => {
+                controller.abort(new DOMException('搜索超时', 'TimeoutError'));
+                reject(Object.assign(new Error('搜索超时'), {statusCode: 504}));
+            }, timeout); }),
         ]).finally(() => clearTimeout(timer));
     };
     app.get('/watch/search', async request => {
@@ -368,7 +375,10 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
                 if (!script) throw fail('脚本不存在', 404);
                 const scoped = Object.create(request);
                 scoped.activity = {...activity.context(request)};
-                const result = await searchWithTimeout(content.query(scoped, {script, instance, file: store.scriptPath(script)}, {wd, pg}), AGGREGATE_TIMEOUT);
+                const result = await searchWithTimeout(signal => {
+                    scoped.sourceSignal = signal;
+                    return content.query(scoped, {script, instance, file: store.scriptPath(script)}, {wd, pg});
+                }, AGGREGATE_TIMEOUT, request.sourceSignal);
                 return {source: {id: instance.id, name: instance.name}, results: Array.isArray(result?.list) ? result.list.slice(0, 50) : [],
                     pagecount: Number(result?.pagecount) || 1, took: Date.now() - started};
             } catch (error) {
@@ -378,7 +388,7 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
         }));
         const payload = {query: wd, page: pg, groups, truncated: candidates.length > selected.length, limit: AGGREGATE_LIMIT, timeoutMs: AGGREGATE_TIMEOUT};
         if (aggregateCache.size >= 50) aggregateCache.delete(aggregateCache.keys().next().value);
-        aggregateCache.set(cacheKey, {at: Date.now(), payload});
+        if (!request.sourceSignal?.aborted) aggregateCache.set(cacheKey, {at: Date.now(), payload});
         return payload;
     });
     const watchSource = request => {

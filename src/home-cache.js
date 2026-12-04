@@ -66,7 +66,8 @@ export function createSourceExecutor({store, runner, netdisk, cache = createHome
             const method = sourceOperation(query, operation);
             if (method === 'refresh') clear();
             const {homeRefresh, ...sourceQuery} = query;
-            const load = () => netdisk.execute(resolved, sourceQuery, env, runner, operation);
+            // A shared home load outlives any one viewer disconnecting.
+            const load = () => netdisk.execute(resolved, sourceQuery, method === 'home' ? {...env, signal: undefined} : env, runner, operation);
             if (method !== 'home') return load();
             const {instance, file} = resolved;
             // Files are included by content, so an external edit or ENV.set is

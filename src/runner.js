@@ -5,7 +5,8 @@ import {fileURLToPath} from 'url';
 import path from 'path';
 import {randomBytes} from 'crypto';
 import {sourceOperation} from './source-operation.js';
-import {SOURCE_TIMEOUT} from './runtime-defaults.js';
+import {SOURCE_TIMEOUT, SEARCH_TIMEOUT} from './runtime-defaults.js';
+import {SourceQueue, sourceAbortError} from './source-queue.js';
 import {redactLogMessage} from './logging.js';
 import {activityFields, operationLabel} from './activity.js';
 
@@ -29,12 +30,12 @@ export class Runner extends EventEmitter {
         this.assignments = new Map();
         this.wsSources = new Map();
         this.cursor = 0;
-        this.sequence = 0; this.waiting = 0; this.logs = []; this.closed = false;
+        this.sequence = 0; this.waiting = 0; this.searches = 0; this.logs = []; this.closed = false;
         this.internalKey = randomBytes(24).toString('hex');
     }
 
     createWorker(index) {
-        return {index, child: null, current: null, queue: Promise.resolve(), starting: null,
+        return {index, child: null, current: null, queue: new SourceQueue(), starting: null,
             stats: null, wsPort: null, gatewayPort: null, gatewayPending: null, pending: 0};
     }
 
@@ -163,32 +164,41 @@ export class Runner extends EventEmitter {
 
     run(source, query, env, operation = 'api') {
         if (this.closed) return Promise.reject(new Error('服务正在关闭'));
-        if (this.waiting >= 64) return Promise.reject(Object.assign(new Error('源请求队列已满，请稍后重试'), {statusCode: 503}));
+        const method = sourceOperation(query, operation), search = method === 'search';
+        // Search bursts cannot consume every slot needed by details/playback.
+        if (this.waiting >= 64 || search && this.searches >= 48) return Promise.reject(Object.assign(new Error('源请求队列已满，请稍后重试'), {statusCode: 503}));
         this.waiting++;
+        if (search) this.searches++;
         const worker = this.workerFor(source);
         worker.pending++;
-        const queuedAt = Date.now(), method = sourceOperation(query, operation);
+        const queuedAt = Date.now();
+        const {signal, ...workerEnv} = env || {};
+        const priority = ['play', 'parse', 'proxy'].includes(method) ? 0 : method === 'detail' ? 1 : search ? 3 : 2;
         const name = this.store.state.instances.find(item => item.id === source.instanceId)?.name || path.basename(source.file || '源');
         const context = activityFields(env?.activity);
         const meta = {...context, source: source.instanceId, sourceName: context.sourceName || redactLogMessage(name).slice(0, 200)};
-        let startedAt = queuedAt, queueMs = 0;
+        let startedAt = queuedAt, queueMs = 0, started = false;
         const completed = (result, error) => {
+            const cancelled = error?.statusCode === 499;
+            if (!started) queueMs = Date.now() - queuedAt;
             const durationMs = Date.now() - startedAt;
-            const entry = {...meta, category: 'spider', event: error ? 'spider.error' : 'spider.finish', operation: method,
-                worker: worker.index, durationMs, queueMs, outcome: error ? 'error' : 'ok', level: error ? 'error' : 'info',
+            const entry = {...meta, category: 'spider', event: cancelled ? 'spider.cancel' : error ? 'spider.error' : 'spider.finish', operation: method,
+                worker: worker.index, durationMs, queueMs, outcome: cancelled ? 'cancelled' : error ? 'error' : 'ok', level: error && !cancelled ? 'error' : 'info',
                 ...(Array.isArray(result?.list) ? {recordCount: result.list.length} : {}),
-                message: `爬虫${error ? '失败' : '完成'} · ${meta.sourceName} · ${operationLabel(method)} · ${durationMs} ms${error ? ' · ' + error.message : Array.isArray(result?.list) ? ' · ' + result.list.length + ' 条' : ''}`};
+                message: `爬虫${cancelled ? '取消' : error ? '失败' : '完成'} · ${meta.sourceName} · ${operationLabel(method)} · ${durationMs} ms${error ? ' · ' + error.message : Array.isArray(result?.list) ? ' · ' + result.list.length + ' 条' : ''}`};
             if (method === 'proxy' && this.activity) this.activity.sample(entry, '源代理执行'); else this.log(entry);
         };
-        const work = worker.queue.then(async () => {
-            startedAt = Date.now(); queueMs = startedAt - queuedAt;
+        return worker.queue.run(async () => {
+            started = true; startedAt = Date.now(); queueMs = startedAt - queuedAt;
             if (method !== 'proxy') this.log({...meta, category: 'spider', event: 'spider.start', operation: method, worker: worker.index, queueMs,
                 message: `爬虫开始 · ${meta.sourceName} · ${operationLabel(method)} · worker ${worker.index} · 排队 ${queueMs} ms`});
             if (this.closed) throw new Error('服务正在关闭');
             await this.startWorker(worker);
+            if (this.closed) throw new Error('服务正在关闭');
+            if (signal?.aborted) throw sourceAbortError(signal);
             return new Promise((resolve, reject) => {
                 const id = ++this.sequence;
-                const timeout = method === 'action' ? 60000 : SOURCE_TIMEOUT;
+                const timeout = method === 'action' ? 60000 : search ? SEARCH_TIMEOUT : SOURCE_TIMEOUT;
                 const armTimer = () => setTimeout(() => {
                     if (worker.current?.id === id) this.resetWorker(worker, `源执行超过 ${timeout / 1000} 秒，已回收运行进程`);
                 }, timeout);
@@ -197,21 +207,21 @@ export class Runner extends EventEmitter {
                 const child = worker.child;
                 if (!child) { clearTimeout(job.timer); worker.current = null; reject(new Error('运行进程未启动')); return; }
                 try {
-                    child.send({kind: 'run', id, source, query, env, operation}, error => {
-                        if (error) this.resetWorker(worker, error.message);
+                    child.send({kind: 'run', id, source, query, env: workerEnv, operation}, error => {
+                        if (error && worker.child === child && worker.current?.id === id) this.resetWorker(worker, error.message);
                     });
                 } catch (error) {
                     clearTimeout(job.timer); worker.current = null; reject(error);
                 }
             });
-        }).then(result => { completed(result); return result; }, error => { completed(undefined, error); throw error; })
-            .finally(() => { this.waiting--; worker.pending--; });
-        worker.queue = work.catch(() => {});
-        return work;
+        }, {key: source?.instanceId || source?.file || 'default', priority, signal})
+            .then(result => { completed(result); return result; }, error => { completed(undefined, error); throw error; })
+            .finally(() => { this.waiting--; worker.pending--; if (search) this.searches--; });
     }
 
     close() {
         this.closed = true;
+        for (const worker of this.workers) worker.queue.close();
         this.reset('服务正在关闭');
         this.assignments.clear();
     }

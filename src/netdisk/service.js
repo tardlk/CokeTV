@@ -4,6 +4,7 @@ import {NetdiskAccountStore} from './accounts.js';
 import {Pan115, parse115Share, LOGIN_DEVICES} from './pan115.js';
 import {Guangya, parseGuangyaShare} from './guangya.js';
 import {GuangyaAccountStore} from './guangya-account.js';
+import {sourceAbortError} from '../source-queue.js';
 
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), {statusCode});
 const safeName = name => String(name || '视频').replace(/[$#]/g, ' ').slice(0, 300);
@@ -113,8 +114,10 @@ export class NetdiskService {
         return typeof result === 'string' ? JSON.stringify(output) : output;
     }
     async execute(resolved, query, env, runner, operation = 'api') {
+        if (env?.signal?.aborted) throw sourceAbortError(env.signal);
         if (operation === 'api' && this.isReference(query.play)) return this.resolve(query.play, resolved.instance.id, {userAgent: env.mediaUserAgent});
         const result = await runner.run({engine: resolved.script.engine, file: resolved.file, instanceId: resolved.instance.id}, query, env, operation);
+        if (env?.signal?.aborted) throw sourceAbortError(env.signal);
         return operation === 'api' && query.ac === 'detail' && query.ids !== undefined ? this.expand(result, resolved.instance.id) : result;
     }
     register(app) {
