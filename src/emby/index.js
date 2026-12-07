@@ -243,7 +243,11 @@ export async function registerEmby(app,{store,content,baseUrl,serveMedia,isNetdi
         const value=text(request.query.SearchTerm,'搜索关键词');const hints=rows(ctx).filter(i=>i.name.toLowerCase().includes(value.toLowerCase())).slice(0,100).map(i=>({Id:i.id,Name:i.name,Type:i.type,ItemId:i.id}));return {SearchHints:hints,TotalRecordCount:hints.length};
     });
     register(['GET','HEAD'],'/Items/:itemId/Images/:imageType',async(request,reply,ctx)=>{
-        const item=findItem(ctx,request.params.itemId);if(request.params.imageType.toLowerCase()!=='primary'||!item.image)throw fail('图片不存在',404);
+        const item=findItem(ctx,request.params.itemId);if(request.params.imageType.toLowerCase()!=='primary'||!item.image&&!item.imageFallback)throw fail('图片不存在',404);
+        if(item.imageFallback) {
+            const resolved=catalog.source({sourceId:item.sourceId}),meta=item.imageFallback;
+            return content.cover(request,reply,resolved,{vod_id:item.vodId,vod_name:meta.name,vod_year:meta.year,vod_pic:meta.pic,vod_pic_fallback:meta.ref});
+        }
         await targetGuard(new URL(item.image));
         return serveMedia(request,reply,item.image,{},undefined,undefined,undefined,targetGuard);
     });

@@ -6,7 +6,7 @@ import {sourceImages} from './source-images.js';
 import {validFilename, inside} from './paths.js';
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), {statusCode});
 const checkString = (value, max) => typeof value === 'string' && value.trim() && value.length <= max;
-export function createContent({store, runner, netdisk, contextFor, baseUrl, playback, activity, executor}) {
+export function createContent({store, runner, netdisk, contextFor, baseUrl, playback, activity, executor, covers}) {
     const play = async (request, {instance, script, file}, body, {native = false, subscription = null, clientUserAgent = false, egress = 'public'} = {}) => {
         const {play, flag = '', parser, delivery} = body || {};
         if (!checkString(play, 50000) || typeof flag !== 'string') throw fail('请选择要播放的剧集');
@@ -81,12 +81,15 @@ export function createContent({store, runner, netdisk, contextFor, baseUrl, play
         return {url: `/watch/media/${ticket}`, type: mediaType(url, result.type), parses: options, parser: parser ?? null};
     };
     return {
-        async query(request, resolved, query, subscription) {
+        async query(request, resolved, query, subscription, {rawImages = false} = {}) {
             activity?.bind(request, resolved.instance, query, subscription);
             const result = await executor.execute(resolved, query, contextFor(request, resolved.instance, resolved.script, {token: subscription?.token}), 'api', meta => { request.homeCache = meta; });
             if (query.ac === 'detail') activity?.remember(resolved.instance.id, result);
-            return sourceImages(result, resolved.instance.id, baseUrl(request), playback);
+            if (rawImages) return result;
+            return sourceImages(result, resolved.instance.id, baseUrl(request), playback,
+                item => covers?.url(resolved,item,baseUrl(request),subscription));
         },
+        cover(request,reply,resolved,item) {return covers.serveItem(request,reply,resolved,item);},
         play,
         identity(reference, source) { return netdisk.identity(reference, source); },
     };

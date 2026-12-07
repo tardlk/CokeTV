@@ -73,6 +73,17 @@ test('优先级不打乱同一源已排队的状态顺序，失败后继续处�
     assert.equal(results[2].state, 1);
 });
 
+test('按需封面只读候选排队不挡住所选源的播放、详情及搜索，内部标志不传给脚本',async t=>{
+    const entered=deferred(),release=deferred();
+    const {run,runner,calls}=fixture(t,async message=>{if(message.source.instanceId==='hold'){entered.resolve();await release.promise;}return {};});
+    const first=run('hold',{});await entered.promise;
+    const cover=runner.run({instanceId:'same'},{ac:'action',action:'imageCandidates',value:'{}'},{coverLookup:true});
+    const play=run('same',{play:'episode'}),detail=run('detail',{ac:'detail',ids:'one'}),search=run('search',{wd:'one'});
+    release.resolve();await Promise.all([first,cover,play,detail,search]);
+    assert.deepEqual(calls.map(c=>c.query.action||c.source.instanceId),['hold','same','detail','search','imageCandidates']);
+    assert.ok(calls.every(c=>!('coverLookup' in c.env)));
+});
+
 test('取消的排队任务不启动源，释放队列名额并单独记录取消', async t => {
     const entered = deferred(), release = deferred();
     const {run, calls, runner} = fixture(t, async message => {

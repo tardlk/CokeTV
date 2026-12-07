@@ -75,7 +75,7 @@ export class Catalog {
     });}
     async detail(request,library,vodId) {
         const resolved=this.source(library);
-        const value=object(await this.content.query(request,resolved,{ac:'detail',ids:vodId}));
+        const value=object(await this.content.query(request,resolved,{ac:'detail',ids:vodId},undefined,{rawImages:true}));
         const vod=value.list?.find(v=>String(v.vod_id)===vodId)||value.list?.[0];
         if(!vod||!vod.vod_name)throw fail('源没有返回影片详情',502);
         const lines=playlists(vod);if(!lines.length)throw fail('影片没有可播放分集',422);
@@ -95,7 +95,7 @@ export class Catalog {
     }
     buildRows(library,vodId,vod,lines) {
         const rootKey=JSON.stringify([library.id,library.sourceId,vodId]);
-        const row=(key,type,name,parent,extra={})=>{const item={id:this.db.id(key),type,name:plain(name).slice(0,300),libraryId:library.id,sourceId:library.sourceId,vodId,parentId:parent,overview:plain(vod.vod_content),image:/^https?:\/\//i.test(vod.vod_pic||'')?String(vod.vod_pic).split('@')[0]:'',year:Number(String(vod.vod_year||'').match(/\d{4}/)?.[0])||null,genres:String(vod.vod_class||vod.type_name||'').split(/[,，/]/).filter(Boolean).slice(0,20),...extra};return {...item,etag:digest(JSON.stringify(item))};};
+        const row=(key,type,name,parent,extra={})=>{const item={id:this.db.id(key),type,name:plain(name).slice(0,300),libraryId:library.id,sourceId:library.sourceId,vodId,parentId:parent,overview:plain(vod.vod_content),image:/^https?:\/\//i.test(vod.vod_pic||'')?String(vod.vod_pic).split('@Referer=')[0]:'',...(typeof vod.vod_pic_fallback==='string'&&vod.vod_pic_fallback.length<=1000?{imageFallback:{ref:vod.vod_pic_fallback,name:String(vod.vod_name||''),year:String(vod.vod_year||''),pic:String(vod.vod_pic||'')}}:{}),year:Number(String(vod.vod_year||'').match(/\d{4}/)?.[0])||null,genres:String(vod.vod_class||vod.type_name||'').split(/[,，/]/).filter(Boolean).slice(0,20),...extra};return {...item,etag:digest(JSON.stringify(item))};};
         const version=(line,e)=>{if(e.version)return {...e.version,name:line.name};const locator=this.locator(library.sourceId,line,e);return {id:this.db.id(JSON.stringify([rootKey,'version',locator.identity||line.name,e.name])),name:line.name,locator,container:(e.name.match(/\.(mp4|mkv|webm|mov|avi|m3u8|ts)$/i)||e.play.match(/\.(mp4|mkv|webm|mov|avi|m3u8|ts)(?:[?#]|$)/i))?.[1]?.toLowerCase()||'mp4'};};
         const result=[];
         const classification=String(vod.type_name||vod.vod_type||'');
@@ -149,7 +149,7 @@ export class Catalog {
             const sample=(first.versions||[])[0]||rows.find(i=>i.seriesId===first.id&&i.versions?.length)?.versions[0];
             const suffix=sample?(first.type==='Movie'?` · ${sample.locator.name} [${sample.locator.flag}]`:` [${sample.locator.flag}]`):'';
             const name=suffix&&first.name.endsWith(suffix)?first.name.slice(0,-suffix.length):first.name;
-            const vod={vod_name:name,type_name:first.type==='Movie'?'电影':'电视剧',vod_content:first.overview,vod_pic:first.image,vod_year:first.year,vod_class:first.genres?.join(',')};
+            const vod={vod_name:name,type_name:first.type==='Movie'?'电影':'电视剧',vod_content:first.overview,vod_pic:first.image,vod_year:first.year,vod_class:first.genres?.join(','),...(first.imageFallback?{vod_pic_fallback:first.imageFallback.ref,vod_pic:first.imageFallback.pic}:{})};
             return this.db.transaction(()=>this.buildRows(library,vodId,vod,lines));
         });
     }

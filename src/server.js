@@ -38,6 +38,8 @@ import {listenApp} from './listen.js';
 import {createSourceExecutor} from './home-cache.js';
 import {createHotBanner} from './hot-banner.js';
 import {sourceRequestSignals} from './source-queue.js';
+import {createSourceCovers} from './source-covers.js';
+import {sourceImages} from './source-images.js';
 
 dotenv.config();
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), {statusCode});
@@ -51,7 +53,7 @@ function validateEnvironment(values) {
     }
 }
 
-export async function createApp({directory, netdiskRequest, guangyaRequest, bannerRequest} = {}) {
+export async function createApp({directory, netdiskRequest, guangyaRequest, bannerRequest, coverRequest} = {}) {
     const store = await new Store(directory).init();
     // Tests keep only the in-memory ring unless they opt in with LOG_FILE:
     // asynchronous file writes race temp-directory cleanup and add no coverage
@@ -293,7 +295,9 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
             if (typeof media?.url === 'string' && media.url.trim()) activity.playback(request, instance, query, Number(media.parse) === 1 || Number(media.jx) === 1 ? '等待客户端解析' : local ? 'NAS 转发' : '客户端直连');
             else activity.unresolved(request, instance, query);
         }
-        return {result, sub, instance, script, env};
+        const images = sourceImages(result,instance.id,baseUrl(request),playback,
+            item => covers.url({script,instance,file},item,baseUrl(request),sub?.kind==='subscription'?sub.subscription:undefined));
+        return {result:images, sub, instance, script, env};
     };
 
     // 安全响应头与公开接口限流（低危收敛 L1/L2）：/health 只回 {ok, version}，
@@ -416,7 +420,10 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
     };
     app.get('/watch/sources/:id', watchHandler);
     app.get('/admin/watch/:id', watchHandler);
-    const content = createContent({store, runner, netdisk, contextFor, baseUrl, playback, activity, executor});
+    const covers = createSourceCovers({store,runner,playback,contextFor,guard:publicTargetGuard,request:coverRequest});
+    app.addHook('onClose',async()=>covers.close());
+    app.route({method:['GET','HEAD'],url:'/watch/covers/:ticket',handler:(request,reply)=>covers.serve(request,reply)});
+    const content = createContent({store, runner, netdisk, contextFor, baseUrl, playback, activity, executor, covers});
     // 出口权限只看「铸造这条能力的调用链」：匿名 /watch 走公开出口；已鉴权的
     // 管理员或内部源运行时走可信出口（管理员用公开页面看 LAN 媒体属其自身意图）。
     const playHandler = async (request, options) => content.play(request, watchSource(request), request.body, {
@@ -793,7 +800,7 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
         if (!(await auth.isAdmin(request) || request.headers['x-drpy-runtime'] === runner.internalKey)) throw fail('HTTP 辅助接口仅供管理员和源内部调用', 403);
         const {url, method = 'GET', headers = {}, params = {}, data, responseType, maxRedirects} = request.body || {};
         if (!/^https?:/.test(url || '')) throw fail('HTTP 请求地址无效');
-        const response = await guardedHttp({url, method, headers, params, data, responseType, maxRedirects, timeout: SOURCE_TIMEOUT, maxContentLength: httpResponseLimit()}, trustedTargetGuard);
+        const response = await guardedHttp({url, method, headers, params, data, responseType, maxRedirects, timeout: SOURCE_TIMEOUT, maxContentLength: httpResponseLimit(), signal:request.sourceSignal}, trustedTargetGuard);
         return reply.code(response.status).send({status: response.status, headers: response.headers, data: response.data});
     });
     app.get('/req/*', async (request, reply) => {

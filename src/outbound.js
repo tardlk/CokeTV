@@ -39,12 +39,14 @@ const withoutHeaders = (headers, pattern) => Object.fromEntries(Object.entries(h
 
 // Axios's synchronous beforeRedirect hook cannot await the policy/DNS check.
 // Keep its serialization and response parsing with manual, checked redirects.
-export async function guardedHttp({url, method = 'GET', headers = {}, params = {}, data, responseType, maxRedirects = 21, timeout = 30000, maxContentLength}, guard) {
+export async function guardedHttp({url, method = 'GET', headers = {}, params = {}, data, responseType, maxRedirects = 21, timeout = 30000, maxContentLength, signal}, guard) {
     if (!Number.isInteger(maxRedirects) || maxRedirects < 0 || maxRedirects > 21) throw fail('HTTP 重定向上限须为 0–21');
     let target = axios.getUri({url, params}), currentMethod = String(method).toUpperCase(), currentHeaders = {...headers}, currentData = data;
     const deadline = Date.now() + timeout;
     for (let redirects = 0; ; redirects++) {
+        signal?.throwIfAborted();
         const parsed = new URL(target), addresses = await guard(parsed.href);
+        signal?.throwIfAborted();
         const remaining = deadline - Date.now();
         if (remaining <= 0) throw new Error('HTTP 请求超时');
         const lookup = pinnedLookup(addresses);
@@ -55,7 +57,7 @@ export async function guardedHttp({url, method = 'GET', headers = {}, params = {
         let response;
         try {
             response = await axios({url: parsed.href, method: currentMethod, headers: currentHeaders, data: currentData,
-                responseType, timeout: remaining, validateStatus: () => true, maxRedirects: 0,
+                responseType, timeout: remaining, signal, validateStatus: () => true, maxRedirects: 0,
                 lookup, httpAgent, httpsAgent, proxy: false,
                 ...(Number.isInteger(maxContentLength) ? {maxContentLength} : {})});
         } catch (error) {

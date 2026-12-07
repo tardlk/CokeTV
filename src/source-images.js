@@ -1,8 +1,13 @@
 // Source-declared image Referer support. The browser receives an opaque,
 // source-scoped capability; changing its URL cannot turn it into an open proxy.
-export function sourceImages(result, source, base, playback) {
+export function sourceImages(result, source, base, playback, coverUrl) {
     if (!result || typeof result !== 'object' || !Array.isArray(result.list)) return result;
     return {...result, list: result.list.map(item => {
+        if (item && Object.hasOwn(item,'vod_pic_fallback')) {
+            const {vod_pic_fallback, ...publicItem} = item;
+            const cover = coverUrl?.(item);
+            item = cover ? {...publicItem,vod_pic:cover} : publicItem;
+        }
         if (!item || typeof item.vod_pic !== 'string') return item;
         const marker = item.vod_pic.indexOf('@Referer=');
         if (marker < 0) return item;

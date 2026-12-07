@@ -9,7 +9,7 @@ export function itemDTO(item,{db,serverId,user,base,token}) {
     const folder=['CollectionFolder','Series','Season'].includes(item.type);
     return {Id:item.id,Name:item.name,ServerId:serverId,Type:item.type,IsFolder:folder,MediaType:folder?undefined:'Video',ParentId:item.parentId,
         Overview:item.overview||'',Genres:item.genres||[],ProviderIds:{},Etag:item.etag||item.id,SortName:item.name,ProductionYear:item.year||undefined,
-        ImageTags:item.image?{Primary:item.id}:{},BackdropImageTags:[],PrimaryImageAspectRatio:0.667,
+        ImageTags:item.image||item.imageFallback?{Primary:item.id}:{},BackdropImageTags:[],PrimaryImageAspectRatio:0.667,
         ...(item.type==='CollectionFolder'?{CollectionType:item.kind==='Mixed'?'':item.kind==='Series'?'tvshows':'movies'}:{}),
         ...(item.seriesId?{SeriesId:item.seriesId,SeriesName:item.seriesName,SeasonId:item.seasonId,SeasonName:item.seasonName}:{}),
         ...(item.index!==undefined?{IndexNumber:item.index,ParentIndexNumber:item.parentIndex}:{}),

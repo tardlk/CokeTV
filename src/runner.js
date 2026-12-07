@@ -172,8 +172,8 @@ export class Runner extends EventEmitter {
         const worker = this.workerFor(source);
         worker.pending++;
         const queuedAt = Date.now();
-        const {signal, ...workerEnv} = env || {};
-        const priority = ['play', 'parse', 'proxy'].includes(method) ? 0 : method === 'detail' ? 1 : search ? 3 : 2;
+        const {signal, coverLookup, ...workerEnv} = env || {};
+        const priority = coverLookup ? 4 : ['play', 'parse', 'proxy'].includes(method) ? 0 : method === 'detail' ? 1 : search ? 3 : 2;
         const name = this.store.state.instances.find(item => item.id === source.instanceId)?.name || path.basename(source.file || '源');
         const context = activityFields(env?.activity);
         const meta = {...context, source: source.instanceId, sourceName: context.sourceName || redactLogMessage(name).slice(0, 200)};
@@ -198,7 +198,7 @@ export class Runner extends EventEmitter {
             if (signal?.aborted) throw sourceAbortError(signal);
             return new Promise((resolve, reject) => {
                 const id = ++this.sequence;
-                const timeout = method === 'action' ? 60000 : search ? SEARCH_TIMEOUT : SOURCE_TIMEOUT;
+                const timeout = coverLookup ? 2500 : method === 'action' ? 60000 : search ? SEARCH_TIMEOUT : SOURCE_TIMEOUT;
                 const armTimer = () => setTimeout(() => {
                     if (worker.current?.id === id) this.resetWorker(worker, `源执行超过 ${timeout / 1000} 秒，已回收运行进程`);
                 }, timeout);
@@ -214,7 +214,7 @@ export class Runner extends EventEmitter {
                     clearTimeout(job.timer); worker.current = null; reject(error);
                 }
             });
-        }, {key: source?.instanceId || source?.file || 'default', priority, signal})
+        }, {key: (coverLookup ? 'cover:' : '') + (source?.instanceId || source?.file || 'default'), priority, signal})
             .then(result => { completed(result); return result; }, error => { completed(undefined, error); throw error; })
             .finally(() => { this.waiting--; worker.pending--; if (search) this.searches--; });
     }
