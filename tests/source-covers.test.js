@@ -18,7 +18,7 @@ async function fixture(t,options={}) {
  const resolved={instance,script,file},store={runtime:directory,sourceEnvPath:()=>path.join(directory,'source-env.json'),state:{instances:[instance],scripts:[script],subscriptions:[]},resolve:()=>resolved};
  const calls=[],lookups=[],logs=[],sessions=createPlaybackSessions();
  const runner={log:r=>logs.push(r),run:async(s,q,env)=>{lookups.push({s,q,env});return options.candidates?options.candidates(q):{candidates:[{url:'https://img.example/alternate.jpg'}]};}};
- const service=createSourceCovers({store,runner,playback:sessions,contextFor:()=>({}),guard:async()=>[],primaryTimeout:25,imageTimeout:50,lookupTimeout:50,budgetMs:250,
+ const service=createSourceCovers({store,runner,playback:sessions,contextFor:()=>({}),guard:async()=>[],primaryTimeout:25,imageTimeout:50,budgetMs:250,
   request:async(o,g)=>{calls.push(o);return options.request?options.request(o,g):{status:o.url.includes('primary')?404:200,data:o.url.includes('primary')?Buffer.from('not found'):png};},...options.settings});
  t.after(async()=>{service.close();await fs.rm(directory,{recursive:true,force:true});});
  const url=(value=item,sub)=>service.url(resolved,value,'http://fixture.invalid',sub);
@@ -71,16 +71,27 @@ test('候选数量、URL协议和来源头受限；超大/损坏图片不可入�
  const r=await f.serve();assert.equal(r.mime,'image/png');assert.equal(f.calls.length,3);assert.ok(f.calls.every(c=>c.headers.Referer===undefined));assert.equal(f.logs[0].outcome,'placeholder');
  assert.equal(rasterType(Buffer.from('<html/>')),'');assert.equal(coverDescriptor({...item,vod_pic_fallback:42}),null);
 });
-test('候选元数据超时会取消任务；总预算也覆盖排队且不会无限占用资源',async t=>{
- const f=await fixture(t,{candidates:()=>new Promise(()=>{}),settings:{lookupTimeout:20,budgetMs:70,maxJobs:1,maxPending:2}});
+test('候选在工作进程排队超过单次执行上限时，仍可在封面总预算内正常完成',async t=>{
+ const f=await fixture(t,{settings:{budgetMs:4500},candidates:async()=>{
+  await new Promise(resolve=>setTimeout(resolve,2600));
+  return {candidates:[{url:'https://img.example/alternate.jpg'}]};
+ }});
+ const r=await f.serve();
+ assert.equal(f.lookups[0].env.coverLookup,true);
+ assert.match(r.headers['Cache-Control'],/max-age=3600/);
+ assert.equal(f.logs[0].outcome,'fallback');
+});
+test('封面总预算会取消排队中的候选，临时占位不会缓存一分钟',async t=>{
+ const f=await fixture(t,{candidates:()=>new Promise(()=>{}),settings:{budgetMs:70,maxJobs:1,maxPending:2}});
  const r=await f.serve();assert.equal(r.mime,'image/png');assert.equal(f.lookups[0].env.signal.aborted,true);
+ assert.equal(f.logs[0].outcome,'deferred');assert.equal(r.headers['Cache-Control'],'private, max-age=3');
 });
 test('封面突发只启动有限任务，超额请求不访问上游；排队等待也受总预算约束',async t=>{
  let release,started;const entered=new Promise(r=>started=r),hold=new Promise(r=>release=r);
  const f=await fixture(t,{settings:{maxJobs:1,maxPending:2,budgetMs:200},request:async()=>{started();await hold;return{status:200,data:png};}});
  const first=f.serve();await entered;
  const second=f.serve(f.url({...item,vod_id:'two',vod_pic_fallback:'two'}));
- const excess=await f.serve(f.url({...item,vod_id:'three',vod_pic_fallback:'three'}));assert.equal(f.calls.length,1);assert.match(excess.headers['Cache-Control'],/max-age=60/);
+ const excess=await f.serve(f.url({...item,vod_id:'three',vod_pic_fallback:'three'}));assert.equal(f.calls.length,1);assert.equal(excess.headers['Cache-Control'],'private, max-age=3');
  release();await Promise.all([first,second]);assert.equal(f.calls.length,2);
 });
 

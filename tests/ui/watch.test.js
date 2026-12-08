@@ -36,9 +36,9 @@ describe('网页观影流程', () => {
         const homeCalls = () => api.mock.calls.filter(([url]) => url === '/watch/sources/a').length;
         await wrapper.findAll('[role="tab"]').find(item => item.text() === '电影').trigger('mousedown', {button: 0}); await flushPromises();
         await button('下一页').trigger('click'); await flushPromises();
-        expect(homeCalls()).toBe(1); expect(wrapper.find('.watch-video-card').text()).toBe('分类影片');
+        expect(homeCalls()).toBe(1); expect(wrapper.find('.watch-video-card h3').text()).toBe('分类影片');
         await wrapper.findAll('[role="tab"]').find(item => item.text() === '首页').trigger('mousedown', {button: 0}); await flushPromises();
-        expect(homeCalls()).toBe(1); expect(wrapper.find('.watch-video-card').text()).toBe('首页影片');
+        expect(homeCalls()).toBe(1); expect(wrapper.find('.watch-video-card h3').text()).toBe('首页影片');
     });
     it('页面缓存跟随服务器剩余时长，到期后重新获取首页', async () => {
         let now = 10000;
@@ -104,7 +104,7 @@ describe('网页观影流程', () => {
         await wrapper.find('[aria-label="搜索影片"]').setValue('成功');
         const submit = wrapper.find('.watch-search button[type="submit"]');
         expect(submit.text()).toBe('搜索'); submit.element.click(); await flushPromises();
-        expect(wrapper.find('.watch-video-card').text()).toBe('搜索成功');
+        expect(wrapper.find('.watch-video-card h3').text()).toBe('搜索成功');
         expect(wrapper.find('.watch-error').exists()).toBe(false);
         expect(api).toHaveBeenLastCalledWith('/watch/sources/a?wd=%E6%88%90%E5%8A%9F&pg=1');
     });
@@ -120,7 +120,7 @@ describe('网页观影流程', () => {
         expect(api.mock.calls.filter(([url]) => url !== '/watch/banner')).toHaveLength(1);
         await wrapper.find('[aria-label="搜索影片"]').setValue('希望');
         await wrapper.find('form').trigger('submit'); await flushPromises();
-        expect(wrapper.find('.watch-video-card').text()).toBe('希望');
+        expect(wrapper.find('.watch-video-card h3').text()).toBe('希望');
         expect(wrapper.text()).toContain('仅提供前7条搜索建议。');
         expect(wrapper.text()).not.toContain('网站验证阻止首页读取');
         await button('返回首页').trigger('click'); await flushPromises();

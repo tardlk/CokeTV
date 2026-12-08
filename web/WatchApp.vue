@@ -7,6 +7,7 @@ import {pushRoute} from './navigation.js';
 import {InputGroupButton} from './components/ui/input-group/index.ts';
 import {Popover, PopoverAnchor, PopoverContent} from './components/ui/popover/index.ts';
 import WatchCarousel from './WatchCarousel.vue';
+import WatchPoster from './WatchPoster.vue';
 const WebPlayer = defineAsyncComponent(() => import('./WebPlayer.vue'));
 const props = defineProps({sources: Array, api: Function});
 const emit = defineEmits(['close']);
@@ -279,7 +280,7 @@ onBeforeUnmount(() => { ++dataVersion; ++playVersion; window.removeEventListener
       <template v-if="isHistory">
         <div class="watch-library-heading"><h1>我的</h1></div>
         <Tabs v-model="libraryTab"><TabsList><TabsTrigger value="history">观看历史</TabsTrigger><TabsTrigger value="favorites">我的收藏</TabsTrigger></TabsList></Tabs>
-        <div v-if="library.length" class="watch-video-grid watch-library"><article v-for="item in library" :key="item.source+item.vod" class="watch-video-card"><button @click="openHistory(item)"><div class="watch-poster"><img v-if="safeImage(item.vod_pic)" :src="safeImage(item.vod_pic)" :alt="item.vod_name" loading="lazy" referrerpolicy="no-referrer" /><Film v-else /><span v-if="item.episodeName" class="watch-remark">{{item.episodeName}}</span></div><h3>{{item.vod_name}}</h3><p>{{item.sourceName}}</p></button><Button variant="ghost" size="icon-sm" :aria-label="'移除'+item.vod_name" class="watch-remove" @click="removeHistory(item)"><X /></Button></article></div>
+        <div v-if="library.length" class="watch-video-grid watch-library"><article v-for="item in library" :key="item.source+item.vod" class="watch-video-card"><button @click="openHistory(item)"><WatchPoster :src="item.vod_pic" :title="item.vod_name" :remark="item.episodeName" /><h3>{{item.vod_name}}</h3><p>{{item.sourceName}}</p></button><Button variant="ghost" size="icon-sm" :aria-label="'移除'+item.vod_name" class="watch-remove" @click="removeHistory(item)"><X /></Button></article></div>
         <Empty v-else><EmptyHeader><EmptyMedia variant="icon"><Film /></EmptyMedia><EmptyTitle>{{libraryTab==='history'?'暂无观看历史':'暂无收藏'}}</EmptyTitle><EmptyDescription>选择源并打开影片，开始观看。</EmptyDescription></EmptyHeader><EmptyContent><Button @click="backToBrowse">浏览影片</Button></EmptyContent></Empty>
       </template>
       <template v-else-if="isPlay">
@@ -313,13 +314,13 @@ onBeforeUnmount(() => { ++dataVersion; ++playVersion; window.removeEventListener
           <section v-for="group in navVisibleGroups" :key="group.source.id" class="watch-nav-group">
             <div class="watch-nav-group-head"><h2>{{group.source.name}}</h2><span>{{group.error?'失败':group.results.length+' 条'}}</span></div>
             <p v-if="group.error" class="watch-nav-error">{{group.error}}</p>
-            <div v-else-if="group.results.length" class="watch-video-grid"><article v-for="(vod,index) in group.results" :key="group.source.id+String(vod.vod_id)+index" class="watch-video-card"><button @click="openNavResult(group,vod)"><div class="watch-poster"><img v-if="safeImage(vod.vod_pic)" :src="safeImage(vod.vod_pic)" :alt="vod.vod_name" loading="lazy" referrerpolicy="no-referrer" @error="$event.target.style.visibility='hidden'" /><Film v-else /><span v-if="vod.vod_year" class="watch-year">{{vod.vod_year}}</span><span v-if="vod.vod_remarks" class="watch-remark">{{vod.vod_remarks}}</span></div><h3>{{vod.vod_name}}</h3><p v-if="vod.vod_blurb">{{plainText(vod.vod_blurb)}}</p></button></article></div>
+            <div v-else-if="group.results.length" class="watch-video-grid"><article v-for="(vod,index) in group.results" :key="group.source.id+String(vod.vod_id)+index" class="watch-video-card"><button @click="openNavResult(group,vod)"><WatchPoster :src="vod.vod_pic" :title="vod.vod_name" :year="vod.vod_year" :remark="vod.vod_remarks" /><h3>{{vod.vod_name}}</h3><p v-if="vod.vod_blurb">{{plainText(vod.vod_blurb)}}</p></button></article></div>
             <p v-else class="watch-nav-empty">没有匹配结果</p>
           </section>
           <Empty v-if="!navVisibleGroups.length"><EmptyHeader><EmptyMedia variant="icon"><Search /></EmptyMedia><EmptyTitle>{{navGroups.length?'没有找到影片':'没有可搜索的源'}}</EmptyTitle><EmptyDescription>{{navGroups.length?'其他源没有返回匹配结果，可换一个片名或返回导航源。':'请先在管理后台启用可搜索的源，或切换导航源。'}}</EmptyDescription></EmptyHeader><EmptyContent><Button variant="outline" @click="sourceDialog=true">切换源</Button></EmptyContent></Empty>
           <p v-if="navTruncated" class="watch-search-status">源数量超过单次上限，仅显示部分源。</p>
         </template>
-        <div v-else-if="!error && videos.length" class="watch-video-grid"><article v-for="(vod,index) in videos" :key="String(vod.vod_id)+index" class="watch-video-card"><button @click="openVideo(vod)"><div class="watch-poster"><img v-if="safeImage(vod.vod_pic)" :src="safeImage(vod.vod_pic)" :alt="vod.vod_name" loading="lazy" referrerpolicy="no-referrer" @error="$event.target.style.visibility='hidden'" /><Film v-else /><span v-if="vod.vod_year" class="watch-year">{{vod.vod_year}}</span><span v-if="vod.vod_remarks" class="watch-remark">{{vod.vod_remarks}}</span></div><h3>{{vod.vod_name}}</h3><p v-if="vod.vod_blurb">{{plainText(vod.vod_blurb)}}</p></button></article></div>
+        <div v-else-if="!error && videos.length" class="watch-video-grid"><article v-for="(vod,index) in videos" :key="String(vod.vod_id)+index" class="watch-video-card"><button @click="openVideo(vod)"><WatchPoster :src="vod.vod_pic" :title="vod.vod_name" :year="vod.vod_year" :remark="vod.vod_remarks" /><h3>{{vod.vod_name}}</h3><p v-if="vod.vod_blurb">{{plainText(vod.vod_blurb)}}</p></button></article></div>
         <Empty v-else-if="!error"><EmptyHeader><EmptyMedia variant="icon"><Search v-if="searchEntry" /><Film v-else /></EmptyMedia><EmptyTitle>{{route.search?'没有找到影片':searchEntry?'请搜索影片':'暂无影片'}}</EmptyTitle><EmptyDescription>{{route.search?'尝试其他关键词或切换源。':browseNotice||(searchEntry?'此源暂未提供首页影片，请输入片名搜索。':'选择其他分类，或更换源。')}}</EmptyDescription></EmptyHeader><EmptyContent><Button v-if="searchEntry" @click="openSearch"><Search data-icon="inline-start" />搜索影片</Button><Button variant="outline" @click="sourceDialog=true">切换源</Button></EmptyContent></Empty>
         <div v-if="!loading && !error && (route.category!=='home'||route.search)" class="watch-pagination"><Button variant="outline" size="sm" :disabled="route.pg<=1" @click="changePage(route.pg-1)">上一页</Button><span>第 {{route.pg}} 页</span><Button variant="outline" size="sm" :disabled="route.pg>=pageCount||!videos.length" @click="changePage(route.pg+1)">下一页</Button></div>
       </template>

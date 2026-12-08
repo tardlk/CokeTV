@@ -10,6 +10,7 @@ const fail = (message, statusCode = 403) => Object.assign(new Error(message), {s
 const UA = 'Mozilla/5.0';
 // A raster placeholder, never HTML/SVG or an upstream error page.
 const PLACEHOLDER = {type: 'image/png', bytes: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')};
+const DEFERRED = {...PLACEHOLDER};
 const cleanUrl = value => {
     try { if (typeof value !== 'string' || value.length > 8192) return ''; const u = new URL(value); return ['http:','https:'].includes(u.protocol) && !u.username && !u.password ? u.href : ''; }
     catch { return ''; }
@@ -35,7 +36,7 @@ const fileHash = file => { try { return digest(readFileSync(file)); } catch (e) 
 // All caches are bounded and process-local. Catalog queries only mint an opaque
 // descriptor; no image/metadata request happens until a client asks for its cover.
 export function createSourceCovers({store, runner, playback, contextFor, guard, request = guardedHttp, now = Date.now,
-    budgetMs = 8000, imageTimeout = 1500, primaryTimeout = 1200, lookupTimeout = 2500, maxJobs = 8, maxPending = 64,
+    budgetMs = 8000, imageTimeout = 1500, primaryTimeout = 1200, maxJobs = 8, maxPending = 64,
     maxImageBytes = 2 * 1024 * 1024, maxBytes = 32 * 1024 * 1024, maxEntries = 512} = {}) {
     const images = new LRUCache({max: maxEntries, maxSize: maxBytes, sizeCalculation: v => v.bytes.length, ttl: 3600000});
     const choices = new LRUCache({max: 1024, ttl: 7 * 86400000});
@@ -68,13 +69,18 @@ export function createSourceCovers({store, runner, playback, contextFor, guard, 
         const job = queue.shift();
         if (job) {job.signal.removeEventListener('abort',job.abort); active++; job.yes();}
     };
-    const bounded = async (load, ms, parent) => {
-        const controller = new AbortController(), signal = AbortSignal.any([parent,controller.signal]);
+    const untilAborted = async (load, signal) => {
+        signal.throwIfAborted();
         let rejectAbort;
         const aborted = new Promise((_, reject) => {rejectAbort = () => reject(signal.reason); signal.addEventListener('abort',rejectAbort,{once:true});});
+        try {return await Promise.race([Promise.resolve().then(() => {signal.throwIfAborted(); return load(signal);}),aborted]);}
+        finally {signal.removeEventListener('abort',rejectAbort);}
+    };
+    const bounded = async (load, ms, parent) => {
+        const controller = new AbortController(), signal = AbortSignal.any([parent,controller.signal]);
         const timer = setTimeout(() => controller.abort(new DOMException('封面请求超时','TimeoutError')),Math.max(1,ms));
-        try {signal.throwIfAborted(); return await Promise.race([Promise.resolve().then(() => load(signal)),aborted]);}
-        finally {clearTimeout(timer); signal.removeEventListener('abort',rejectAbort);}
+        try {return await untilAborted(load,signal);}
+        finally {clearTimeout(timer);}
     };
     const fetchImage = async (candidate, ms, signal, scopeKey) => {
         const url = cleanUrl(candidate.url);
@@ -93,7 +99,7 @@ export function createSourceCovers({store, runner, playback, contextFor, guard, 
         } catch {if (!signal.aborted) failures.set(key,true); return null;}
     };
     const load = async (requestContext, resolved, descriptor, key, scopeKey, signal) => {
-        const started = now(); let result, outcome = 'placeholder';
+        const started = now(); let result, outcome = 'placeholder', deferred = false;
         const cachedChoice = choices.get(key);
         const first = cachedChoice || {url:descriptor.url,referer:descriptor.referer};
         result = await fetchImage(first,primaryTimeout,signal,scopeKey);
@@ -101,19 +107,20 @@ export function createSourceCovers({store, runner, playback, contextFor, guard, 
         else {
             choices.delete(key);
             // The source action only returns candidates. HTTP verification stays
-            // outside its serial worker and cannot consume search/playback time.
+            // outside its serial worker. Runner limits execution after the job
+            // starts; the overall cover deadline also limits time in its queue.
             let candidates = [];
             try {
-                const response = await bounded(child => runner.run({engine:resolved.script.engine,file:resolved.file,instanceId:resolved.instance.id},
+                const response = await untilAborted(child => runner.run({engine:resolved.script.engine,file:resolved.file,instanceId:resolved.instance.id},
                     {ac:'action',action:'imageCandidates',value:JSON.stringify({id:descriptor.ref,name:descriptor.name,year:descriptor.year})},
-                    {...contextFor(requestContext,resolved.instance,resolved.script),signal:child,coverLookup:true}),lookupTimeout,signal);
+                    {...contextFor(requestContext,resolved.instance,resolved.script),signal:child,coverLookup:true}),signal);
                 const data = typeof response === 'string' ? JSON.parse(response) : response;
                 const seen = new Set([first.url]);
                 candidates = (Array.isArray(data?.candidates) ? data.candidates : []).slice(0,12).flatMap(v => {
                     const url = cleanUrl(v?.url); if (!url || seen.has(url)) return []; seen.add(url);
                     return [{url,...(cleanUrl(v.referer) ? {referer:cleanUrl(v.referer)} : {})}];
                 }).slice(0,6);
-            } catch { /* Missing/failed optional candidates produce a placeholder. */ }
+            } catch {deferred = true;}
             let cursor = 0, winner;
             const stop = new AbortController(), candidateSignal = AbortSignal.any([signal,stop.signal]);
             const worker = async () => {
@@ -126,27 +133,29 @@ export function createSourceCovers({store, runner, playback, contextFor, guard, 
             await Promise.all([worker(),worker()]);
             if (winner) {result=winner.image; choices.set(key,winner.candidate); outcome='fallback';}
         }
-        if (!signal.aborted && !closed) images.set(key,result || PLACEHOLDER,{ttl:result ? 3600000 : 60000});
+        if (!result && (deferred || signal.aborted)) outcome = 'deferred';
+        const image = result || (outcome === 'deferred' ? DEFERRED : PLACEHOLDER);
+        if (!signal.aborted && !closed) images.set(key,image,{ttl:result ? 3600000 : image === DEFERRED ? 3000 : 60000});
         runner.log({source:resolved.instance.id,category:'image',event:'cover.resolve',outcome,durationMs:now()-started,
-            message:`封面${outcome==='primary'?'原图':outcome==='fallback'?'回退成功':'暂无可用图片'} · ${now()-started} ms`});
-        return result || PLACEHOLDER;
+            message:`封面${outcome==='primary'?'原图':outcome==='fallback'?'回退成功':outcome==='deferred'?'暂未完成':'暂无可用图片'} · ${now()-started} ms`});
+        return image;
     };
     const get = async (requestContext, resolved, descriptor, scopeKey) => {
         const key = digest(JSON.stringify([scopeKey,descriptor,requestContext.protocol,requestContext.headers?.host]));
         const cached = images.get(key); if (cached) return cached;
         if (pending.has(key)) return pending.get(key);
-        if (closed || pending.size >= maxPending) return PLACEHOLDER;
+        if (closed || pending.size >= maxPending) return DEFERRED;
         const controller = new AbortController(); controllers.add(controller);
         const timer = setTimeout(() => controller.abort(new DOMException('封面总预算结束','TimeoutError')),budgetMs);
         const task = (async () => {
             let entered = false;
             try {await enter(controller.signal); entered = true; return await load(requestContext,resolved,descriptor,key,scopeKey,controller.signal);}
-            catch {return PLACEHOLDER;}
+            catch {return DEFERRED;}
             finally {if (entered) leave(); clearTimeout(timer); controllers.delete(controller); pending.delete(key);}
         })();
         pending.set(key,task); return task;
     };
-    const send = (reply, image) => reply.header('Cache-Control',image===PLACEHOLDER?'private, max-age=60':'private, max-age=3600')
+    const send = (reply, image) => reply.header('Cache-Control',image===DEFERRED?'private, max-age=3':image===PLACEHOLDER?'private, max-age=60':'private, max-age=3600')
         .header('X-Content-Type-Options','nosniff').header('Content-Security-Policy',"default-src 'none'").type(image.type).send(image.bytes);
     return {
         url(resolved,item,base,subscription) {
