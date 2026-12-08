@@ -1,21 +1,14 @@
 <script setup>
 import {computed, onBeforeUnmount, ref, watch} from 'vue';
 import {Film} from '@lucide/vue';
-import {plainText, safeImage} from './watch-model.js';
+import {safeImage} from './watch-model.js';
+import {posterStyle} from '../src/poster-style.js';
 
 const props = defineProps({src: String, title: String, year: [String, Number], remark: [String, Number]});
 const poster = ref(null);
 const source = computed(() => safeImage(props.src));
-const title = computed(() => plainText(props.title));
-const seasonParts = computed(() => title.value.match(/^(.+?)\s*(第\s*[0-9０-９零〇一二三四五六七八九十百两]+\s*季)$/u));
-const coverTitle = computed(() => seasonParts.value?.[1] || title.value);
-const palette = computed(() => {
-    let hash = 0;
-    for (const letter of coverTitle.value.normalize('NFKC').toLowerCase().replace(/\s/g, '')) {
-        hash = Math.imul(hash, 31) + letter.codePointAt(0) | 0;
-    }
-    return (hash >>> 0) % 4;
-});
+const artwork = computed(() => posterStyle(props.title));
+const artworkColors = computed(() => Object.fromEntries(Object.entries(artwork.value.colors).map(([key, color]) => ['--poster-' + key, color])));
 const state = ref('fallback');
 const retryUrl = ref('');
 const imageUrl = computed(() => retryUrl.value || source.value);
@@ -66,12 +59,13 @@ function loaded({currentTarget: img}) {
 </script>
 
 <template>
-  <div ref="poster" class="watch-poster" :class="{'watch-poster--fallback': state === 'fallback'}" :data-palette="state === 'fallback' ? palette : null">
+  <div ref="poster" class="watch-poster" :class="{'watch-poster--fallback': state === 'fallback'}"
+    :data-palette="state === 'fallback' ? artwork.palette : null" :style="state === 'fallback' ? artworkColors : null">
     <div v-if="state === 'loading'" class="watch-poster-loading" aria-hidden="true" />
     <div v-else-if="state === 'fallback'" class="watch-poster-fallback" aria-hidden="true">
-      <div v-if="title" class="watch-poster-type">
-        <span class="watch-poster-title" :class="{'watch-poster-title--short': coverTitle.length <= 9}">{{coverTitle}}</span>
-        <span v-if="seasonParts" class="watch-poster-season">{{seasonParts[2]}}</span>
+      <div v-if="artwork.title" class="watch-poster-type">
+        <span class="watch-poster-title" :class="{'watch-poster-title--short': artwork.short}">{{artwork.title}}</span>
+        <span v-if="artwork.season" class="watch-poster-season">{{artwork.season}}</span>
       </div>
       <Film v-else :size="22" :stroke-width="1.4" />
     </div>
@@ -97,20 +91,7 @@ function loaded({currentTarget: img}) {
     animation: watch-poster-shimmer 1.5s ease-in-out infinite;
 }
 .watch-poster--fallback {
-    --poster-ink: #f8ebdb;
-    --poster-accent: #e6ad7a;
-    --poster-light: #653c30;
-    --poster-dark: #1e1922;
     --poster-inset: clamp(11px, 8cqw, 20px);
-}
-.watch-poster--fallback[data-palette="1"] {
-    --poster-ink: #e8f4ec; --poster-accent: #90c6af; --poster-light: #366359; --poster-dark: #102322;
-}
-.watch-poster--fallback[data-palette="2"] {
-    --poster-ink: #e9efff; --poster-accent: #a6bce8; --poster-light: #415982; --poster-dark: #172238;
-}
-.watch-poster--fallback[data-palette="3"] {
-    --poster-ink: #fcece9; --poster-accent: #e1a7b2; --poster-light: #643e5b; --poster-dark: #221827;
 }
 .watch-poster-fallback {
     isolation: isolate;

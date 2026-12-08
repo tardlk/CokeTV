@@ -7,6 +7,8 @@ import http from 'node:http';
 import {createSourceCovers,coverDescriptor,rasterType} from '../src/source-covers.js';
 import {createPlaybackSessions} from '../src/playback.js';
 import {createApp} from '../src/server.js';
+import {loadImage} from '@napi-rs/canvas';
+import {defaultPoster} from '../src/poster-image.js';
 
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
 const item={vod_id:'one',vod_name:'影片第一季',vod_year:'2025',vod_pic:'https://img.example/primary.jpg',vod_pic_fallback:'one'};
@@ -101,8 +103,8 @@ async function appFixture(t,coverRequest,setup) {
  t.after(async()=>{await app.close();await fs.rm(directory,{recursive:true,force:true});});
  await app.inject({method:'POST',url:'/admin/access/setup',payload:{password:'cover-fixture-password',confirmPassword:'cover-fixture-password'}});
  const admin={authorization:'Basic '+Buffer.from(':cover-fixture-password').toString('base64')};
- const source=await app.store.saveScript('dr3','covers.js',`const item={vod_id:'one',vod_name:'封面测试',vod_year:'2025',type_name:'电影',vod_pic:'https://images.invalid/broken.jpg',vod_pic_fallback:'one',vod_play_from:'直连',vod_play_url:'正片$https://media.invalid/a.mp4'};
- export default {meta:{title:'封面样本',lang:'dr3'},rule:{},async home(){return{list:[item]};},async search(){return{list:[item]};},async detail(){return{list:[item]};},async action(ctx,name,value){if(name!=='imageCandidates')throw Error('unknown');ctx.log('cover-candidates-called');return {candidates:[{url:'https://images.invalid/good.png'}]};}};`);
+ const source=await app.store.saveScript('dr3','covers.js',`const item={vod_id:'one',vod_name:'封面测试',vod_year:'2025',vod_remarks:'正片',type_name:'电影',vod_pic:'https://images.invalid/broken.jpg',vod_pic_fallback:'one',vod_play_from:'直连',vod_play_url:'正片$https://media.invalid/a.mp4'};
+ export default {meta:{title:'封面样本',lang:'dr3'},rule:{},async home(){return{list:[item]};},async search(ctx, wd){return{list:[wd==='season'?{...item,vod_name:'封面测试第二季'}:item]};},async detail(){return{list:[item]};},async action(ctx,name,value){if(name!=='imageCandidates')throw Error('unknown');ctx.log('cover-candidates-called');return {candidates:[{url:'https://images.invalid/good.png'}]};}};`);
  app.store.state.subscriptions.push({id:'cover-sub',name:'订阅',enabled:true,token:'cover-sub-token',instances:[source.id]});await app.store.persist();
  await app.listen({host:'127.0.0.1',port:0});
  return {directory,admin,source,get app(){return app;},get base(){return 'http://127.0.0.1:'+app.server.address().port;},async restart(){await app.close();app=await createApp({directory,coverRequest});await app.listen({host:'127.0.0.1',port:0});}};
@@ -115,7 +117,7 @@ test('原生drpy3网页与TVBox只返回票据，取图时才运行候选，HEAD
  const tampered=new URL(web.list[0].vod_pic);tampered.searchParams.set('url','http://169.254.169.254');const ok=await fetch(tampered);assert.equal(ok.status,200);assert.equal(calls.length,2);
  f.app.store.state.subscriptions.find(s=>s.id==='cover-sub').token='rotated';assert.equal((await fetch(tv.list[0].vod_pic)).status,403);
 });
-test('真实 TVBox 订阅收到可显示的缺图 JPEG，网页继续使用像素占位渲染片名卡',async t=>{
+test('真实 TVBox 订阅收到按片名生成的缺图 JPEG，网页继续使用像素占位渲染片名卡',async t=>{
  let requests=0;
  const f=await appFixture(t,async()=>{requests++;return {status:404,data:Buffer.alloc(0)};});
  const config=await (await fetch(f.base+'/tvbox/cover-sub-token')).json();
@@ -125,12 +127,19 @@ test('真实 TVBox 订阅收到可显示的缺图 JPEG，网页继续使用像�
  const [native,browser]=await Promise.all([fetch(tv.list[0].vod_pic),fetch(web.list[0].vod_pic)]);
  assert.equal(native.status,200);assert.equal(native.headers.get('content-type'),'image/jpeg');
  const bytes=Buffer.from(await native.arrayBuffer());assert.ok(bytes.length>1000);assert.equal(rasterType(bytes),'image/jpeg');
+ assert.ok(!bytes.equals(defaultPoster.bytes));
+ const {width,height}=await loadImage(bytes);assert.deepEqual([width,height],[320,400]);
  assert.equal(browser.status,200);assert.equal(browser.headers.get('content-type'),'image/png');
  assert.deepEqual(Buffer.from(await browser.arrayBuffer()),png);
  const head=await fetch(tv.list[0].vod_pic,{method:'HEAD'});
  assert.equal(head.status,200);assert.equal(head.headers.get('content-type'),'image/jpeg');
  assert.equal(Number(head.headers.get('content-length')),bytes.length);assert.equal((await head.arrayBuffer()).byteLength,0);
  assert.equal(requests,2);
+ const search=new URL(config.sites[0].api);search.searchParams.set('wd','season');
+ const season=await (await fetch(search)).json();
+ assert.equal(season.list[0].vod_name,'封面测试第二季');
+ const seasonBytes=Buffer.from(await (await fetch(season.list[0].vod_pic)).arrayBuffer());
+ assert.ok(!seasonBytes.equals(bytes)&&!seasonBytes.equals(defaultPoster.bytes));
 });
 test('Emby目录存原始封面引用，跨重启和Host变化仍按需回退，保持订阅鉴权',async t=>{
  let calls=0;const f=await appFixture(t,async o=>{calls++;return{status:o.url.includes('broken')?404:200,data:o.url.includes('broken')?Buffer.from('missing'):png};});

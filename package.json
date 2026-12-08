@@ -1,6 +1,6 @@
 {
   "name": "coketv",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "private": true,
   "type": "module",
   "engines": {
@@ -21,6 +21,7 @@
     "@fastify/formbody": "^8.0.2",
     "@fastify/multipart": "^9.4.0",
     "@fastify/static": "^10.1.5",
+    "@napi-rs/canvas": "^1.2.1",
     "acorn": "^8.19.0",
     "adm-zip": "^0.6.0",
     "axios": "^1.7.9",

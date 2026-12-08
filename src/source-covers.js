@@ -4,6 +4,7 @@ import path from 'node:path';
 import {LRUCache} from 'lru-cache';
 import {guardedHttp} from './outbound.js';
 import {sourceAvailable} from './paths.js';
+import {createFallbackPosters, defaultPoster} from './poster-image.js';
 
 const digest = value => createHash('sha256').update(String(value)).digest('hex');
 const fail = (message, statusCode = 403) => Object.assign(new Error(message), {statusCode});
@@ -11,7 +12,7 @@ const UA = 'Mozilla/5.0';
 // The web UI recognizes the pixel image and renders its own title card.
 const PLACEHOLDER = {type: 'image/png', bytes: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')};
 const DEFERRED = {...PLACEHOLDER};
-const NATIVE_PLACEHOLDER = {type: 'image/jpeg', bytes: readFileSync(new URL('./assets/cover-placeholder.jpg', import.meta.url))};
+const missingImage = image => image === DEFERRED || image === PLACEHOLDER;
 const cleanUrl = value => {
     try { if (typeof value !== 'string' || value.length > 8192) return ''; const u = new URL(value); return ['http:','https:'].includes(u.protocol) && !u.username && !u.password ? u.href : ''; }
     catch { return ''; }
@@ -42,6 +43,7 @@ export function createSourceCovers({store, runner, playback, contextFor, guard, 
     const images = new LRUCache({max: maxEntries, maxSize: maxBytes, sizeCalculation: v => v.bytes.length, ttl: 3600000});
     const choices = new LRUCache({max: 1024, ttl: 7 * 86400000});
     const failures = new LRUCache({max: 2048, ttl: 5 * 60000});
+    const fallbackPoster = createFallbackPosters();
     const pending = new Map(), controllers = new Set(), queue = [];
     let active = 0, closed = false;
     const scope = resolved => digest(JSON.stringify([resolved.instance.id, resolved.instance.params,
@@ -156,16 +158,15 @@ export function createSourceCovers({store, runner, playback, contextFor, guard, 
         })();
         pending.set(key,task); return task;
     };
-    const send = (reply, image, webCover = false) => {
-        const missing = image === DEFERRED || image === PLACEHOLDER;
-        const output = missing && !webCover ? NATIVE_PLACEHOLDER : image;
-        const maxAge = image === DEFERRED ? 3 : missing ? 60 : 3600;
+    const send = (reply, image, output = image) => {
+        const maxAge = image === DEFERRED ? 3 : missingImage(image) ? 60 : 3600;
         return reply.header('Cache-Control',`private, max-age=${maxAge}`)
             .header('X-Content-Type-Options','nosniff').header('Content-Security-Policy',"default-src 'none'").type(output.type).send(output.bytes);
     };
     return {
         url(resolved,item,base,subscription,webCover = false) {
             const descriptor = coverDescriptor(item); if (!descriptor) return '';
+            if (!webCover && ['string', 'number'].includes(typeof item.vod_remarks)) descriptor.remark = String(item.vod_remarks).slice(0, 160);
             const token = playback.createCover(resolved.instance.id,descriptor,scope(resolved),subScope(subscription),webCover);
             return `${base}/watch/covers/${token}`;
         },
@@ -173,14 +174,16 @@ export function createSourceCovers({store, runner, playback, contextFor, guard, 
             const payload = playback.get(request.params.ticket);
             if (!payload || payload.kind !== 'cover') throw fail('封面链接已过期，请刷新目录');
             const resolved = authorize(payload);
-            const image = await get(request,resolved,payload.descriptor,payload.scope);
-            authorize(payload); return send(reply,image,payload.webCover);
+            const {remark, ...descriptor} = payload.descriptor;
+            const image = await get(request,resolved,descriptor,payload.scope);
+            const output = !payload.webCover && missingImage(image) ? await fallbackPoster({...descriptor, remark}) : image;
+            authorize(payload); return send(reply,image,output);
         },
         async serveItem(request,reply,resolved,item) {
             const descriptor = coverDescriptor(item); if (!descriptor) throw fail('封面信息无效');
             const before = scope(resolved), image = await get(request,resolved,descriptor,before);
             if (scope(resolve(resolved.instance.id)) !== before) throw fail('封面信息已更新，请刷新目录');
-            return send(reply,image);
+            return send(reply,image,missingImage(image) ? defaultPoster : image);
         },
         close() {closed=true; for (const c of controllers) c.abort(); images.clear(); choices.clear(); failures.clear();},
     };

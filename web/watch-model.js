@@ -1,3 +1,7 @@
+import {plainText} from '../src/poster-style.js';
+
+export {plainText};
+
 export function resultObject(value) {
     if (typeof value === 'string') { try { return JSON.parse(value); } catch { throw new Error('源返回的数据不是有效 JSON'); } }
     if (!value || typeof value !== 'object') throw new Error('源没有返回有效数据');
@@ -13,9 +17,6 @@ export function playlists(vod) {
             return {name: name === '嗅探播放' ? '正片' : name, id: split < 0 ? value : value.slice(split + 1), index: episode};
         }).filter(item => item.id),
     })).filter(line => line.episodes.length);
-}
-export function plainText(value) {
-    return String(value || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').trim();
 }
 export function detailText(value) {
     const text = plainText(value);
