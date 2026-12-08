@@ -4,9 +4,11 @@
 
 ## 0. 当前接手入口（先看本节）
 
-- **TVBox 缺图占位（2026-12-08，本地通过，尚未发布）**：用 NAS 的真实 TVBox 订阅复现缺图时收到 68 字节的 1×1 PNG。宿主现在为 TVBox 等直接取图的客户端返回 320×400 的 JPEG 占位海报。网页票据继续返回像素占位，由界面绘制片名卡。真实海报、临时占位与普通占位的缓存时长、订阅鉴权及上游请求共用规则照旧。协议回归覆盖 TVBox 订阅配置、GET 与 HEAD、网页片名卡信号及无重复上游请求。
+- **当前 latest（2026-12-08，TVBox 缺图占位）**  `ghcr.io/tardlk/coketv:latest` 与 `:sha-2fc45ff` 已发布。版本 0.2.11、`linux/amd64`，构建源码 `2fc45ffb8d26d042bc24fb07f258e464424bbe5f`。匿名读取两标签的清单 digest 均为 `sha256:e9ac541478f4921d2e5c31e9241237191f50013bcb9a4958035564a569dfacf2`，image ID 为 `sha256:48605fd2c16e9460053244acf33f6eb369d27dae3e54015cd2810e5bc258e6f0`，与验收镜像和 revision 一致。14 项容器检查和容器内 323 项后端回归通过，包含 TVBox 占位海报回归。发布后 NAS `/health` 回报 0.2.10。[Verify](https://github.com/tardlk/CokeTV/actions/runs/48009149671) · [Docker amd64](https://github.com/tardlk/CokeTV/actions/runs/48009149682)
 
-- **当前 latest（2026-12-08，重排占位海报）**：`ghcr.io/tardlk/coketv:latest` 与 `:sha-75447ea` 已发布，版本 0.2.10、`linux/amd64`，构建源码 `75447ea9e597ba709581f24ae45a451aa6591ec3`。两标签的匿名清单 digest 均为 `sha256:46ee0e34467ad7852f6adb004882523e3b5d508eb19fe8c4dd9c9016de0ac88e`，image ID 为 `sha256:2a875f8ddb74dbfa8a15f9a39b634a83766e8e217af1bcc667a3e4cab350f92c`，与验收镜像和 revision 一致。[Verify](https://github.com/tardlk/CokeTV/actions/runs/48004760144) 和 [Docker amd64](https://github.com/tardlk/CokeTV/actions/runs/48004760173) 成功，14 项容器检查和容器内 322 项后端回归通过。发布后 NAS `/health` 回报 0.2.9，需沿用现有配置及数据卷更新容器。
+- **TVBox 缺图占位（2026-12-08，随 0.2.11 发布）** 用 NAS 的真实 TVBox 订阅复现缺图时收到 68 字节的 1×1 PNG。宿主现在为 TVBox 等直接取图的客户端返回 320×400 的 JPEG 占位海报。网页票据继续返回像素占位，由界面绘制片名卡。协议回归覆盖 TVBox 订阅配置、GET 与 HEAD、网页片名卡信号及上游请求合并。
+
+- **历史镜像（2026-12-08，重排占位海报）** 版本 0.2.10、`linux/amd64`，固定标签 `ghcr.io/tardlk/coketv:sha-75447ea`，构建源码 `75447ea9e597ba709581f24ae45a451aa6591ec3`。清单 digest 为 `sha256:46ee0e34467ad7852f6adb004882523e3b5d508eb19fe8c4dd9c9016de0ac88e`，image ID 为 `sha256:2a875f8ddb74dbfa8a15f9a39b634a83766e8e217af1bcc667a3e4cab350f92c`，与验收镜像和 revision 一致。14 项容器检查和容器内 322 项后端回归通过。[Verify](https://github.com/tardlk/CokeTV/actions/runs/48004760144) · [Docker amd64](https://github.com/tardlk/CokeTV/actions/runs/48004760173)
 
 - **网页占位海报版式（2026-12-08，0.2.10）**：去掉有片名时的居中图标，将片名、季号与已有备注分别排版。相同剧名的各季使用同一配色，长片名限制三行。仅调整网页缺图状态，继续使用原有海报比例与重试行为。真实海报、占位和重试恢复样本已在本地网页混排核验。
 
