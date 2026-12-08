@@ -4,11 +4,13 @@
 
 ## 0. 当前接手入口（先看本节）
 
-- **TVBox 缺图片名卡（2026-12-08，本地通过，待镜像发布）** 封面票据原图与备用图均失败时，宿主按需生成 320×400 的 JPEG。与网页共用片名拆分和配色，同一剧集各季沿用配色，年份与现有备注随片名排版。JPEG 使用有容量上限的内存缓存。TVBox 订阅接口回归验证图片解码、分季、HEAD 与网页像素占位，源端回退和订阅鉴权沿用原逻辑。Docker 运行镜像安装文泉驿微米黑，已使用同字体渲染样张。
+- **当前 latest（2026-12-08，TVBox 缺图片名卡）**  `ghcr.io/tardlk/coketv:latest` 与 `:sha-ee37636` 已发布。版本 0.2.12、`linux/amd64`，构建源码 `ee3763693f703e48336d2f91e84cb3a229bf1b0c`。匿名读取两标签的清单 digest 均为 `sha256:e00888cc85cb2f2b0643bd8b31dd61178a0e82ecb5c17561d2faa9525ea4c3c0`，image ID 为 `sha256:87b8386d14a331f17f6750e5543f033d30c4772e73e091ad9e4c9b65d2a0134e`，与验收镜像和 revision 一致。14 项容器检查和容器内 323 项后端回归通过，包含 TVBox 片名卡 JPEG。发布后 NAS `/health` 回报 0.2.11。[Verify](https://github.com/tardlk/CokeTV/actions/runs/48017247125) · [Docker amd64](https://github.com/tardlk/CokeTV/actions/runs/48017246875)
+
+- **TVBox 缺图片名卡（2026-12-08，随 0.2.12 发布）** 封面票据原图与备用图均失败时，宿主按需生成 320×400 的 JPEG。与网页共用片名拆分和配色，同一剧集各季沿用配色，年份与现有备注随片名排版。JPEG 使用有容量上限的内存缓存。TVBox 订阅接口回归验证图片解码、分季、HEAD 与网页像素占位，源端回退和订阅鉴权沿用原逻辑。Docker 运行镜像安装文泉驿微米黑，已使用同字体渲染样张。
 
 - **3Q 搜索相关性（2026-12-08，脚本 1.1.5）** NAS 宿主实读 0.2.11，现有 3Q 脚本已更新。搜索匹配完整片名、可核对的别名和演员或导演姓名，支持季号简写。上游满页混入宽泛结果时，最多额外检查紧接的一页以判断是否还有匹配。网页和 TVBox 订阅接口搜索“生活大爆炸”均由首屏 50 条收窄为 13 条，含 12 季和幕后特辑，下一页无匹配。“生活大爆炸11”只返回第十一季，短词“生活”仍可翻页。脚本 SHA256 为 `72dec8078329309f553d6ff70ab44fd5552a694a06ac146a21031b6125e39d0b`。其他脚本、源实例、订阅、设置、ENV 和网盘账号前后校验一致。私有脚本及验收记录留在 Git 忽略目录；12 项脚本回归和宿主测试、检查、构建通过。
 
-- **当前 latest（2026-12-08，TVBox 缺图占位）**  `ghcr.io/tardlk/coketv:latest` 与 `:sha-2fc45ff` 已发布。版本 0.2.11、`linux/amd64`，构建源码 `2fc45ffb8d26d042bc24fb07f258e464424bbe5f`。匿名读取两标签的清单 digest 均为 `sha256:e9ac541478f4921d2e5c31e9241237191f50013bcb9a4958035564a569dfacf2`，image ID 为 `sha256:48605fd2c16e9460053244acf33f6eb369d27dae3e54015cd2810e5bc258e6f0`，与验收镜像和 revision 一致。14 项容器检查和容器内 323 项后端回归通过，包含 TVBox 占位海报回归。发布后 NAS `/health` 回报 0.2.10。[Verify](https://github.com/tardlk/CokeTV/actions/runs/48009149671) · [Docker amd64](https://github.com/tardlk/CokeTV/actions/runs/48009149682)
+- **历史镜像（2026-12-08，TVBox 缺图占位）**  固定标签 `ghcr.io/tardlk/coketv:sha-2fc45ff`。版本 0.2.11、`linux/amd64`，构建源码 `2fc45ffb8d26d042bc24fb07f258e464424bbe5f`。发布时核对的清单 digest 为 `sha256:e9ac541478f4921d2e5c31e9241237191f50013bcb9a4958035564a569dfacf2`，image ID 为 `sha256:48605fd2c16e9460053244acf33f6eb369d27dae3e54015cd2810e5bc258e6f0`，与验收镜像和 revision 一致。14 项容器检查和容器内 323 项后端回归通过，包含 TVBox 占位海报回归。发布后 NAS `/health` 回报 0.2.10。[Verify](https://github.com/tardlk/CokeTV/actions/runs/48009149671) · [Docker amd64](https://github.com/tardlk/CokeTV/actions/runs/48009149682)
 
 - **TVBox 缺图占位（2026-12-08，随 0.2.11 发布）** 用 NAS 的真实 TVBox 订阅复现缺图时收到 68 字节的 1×1 PNG。宿主现在为 TVBox 等直接取图的客户端返回 320×400 的 JPEG 占位海报。网页票据继续返回像素占位，由界面绘制片名卡。协议回归覆盖 TVBox 订阅配置、GET 与 HEAD、网页片名卡信号及上游请求合并。
 
