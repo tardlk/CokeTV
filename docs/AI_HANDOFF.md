@@ -1,8 +1,10 @@
 # CokeTV 接手记录
 
-更新：2026-12-08。当前源码版本 **0.2.10**，用户已明确 **只保留 drpy3 一个源执行引擎**；工作方式继续直接在 `main` 工作，不主动创建分支或 PR。
+更新：2026-12-08。当前源码版本 **0.2.11**，用户已明确 **只保留 drpy3 一个源执行引擎**；工作方式继续直接在 `main` 工作，不主动创建分支或 PR。
 
 ## 0. 当前接手入口（先看本节）
+
+- **TVBox 缺图占位（2026-12-08，本地通过，尚未发布）**：用 NAS 的真实 TVBox 订阅复现缺图时收到 68 字节的 1×1 PNG。宿主现在为 TVBox 等直接取图的客户端返回 320×400 的 JPEG 占位海报。网页票据继续返回像素占位，由界面绘制片名卡。真实海报、临时占位与普通占位的缓存时长、订阅鉴权及上游请求共用规则照旧。协议回归覆盖 TVBox 订阅配置、GET 与 HEAD、网页片名卡信号及无重复上游请求。
 
 - **当前 latest（2026-12-08，重排占位海报）**：`ghcr.io/tardlk/coketv:latest` 与 `:sha-75447ea` 已发布，版本 0.2.10、`linux/amd64`，构建源码 `75447ea9e597ba709581f24ae45a451aa6591ec3`。两标签的匿名清单 digest 均为 `sha256:46ee0e34467ad7852f6adb004882523e3b5d508eb19fe8c4dd9c9016de0ac88e`，image ID 为 `sha256:2a875f8ddb74dbfa8a15f9a39b634a83766e8e217af1bcc667a3e4cab350f92c`，与验收镜像和 revision 一致。[Verify](https://github.com/tardlk/CokeTV/actions/runs/48004760144) 和 [Docker amd64](https://github.com/tardlk/CokeTV/actions/runs/48004760173) 成功，14 项容器检查和容器内 322 项后端回归通过。发布后 NAS `/health` 回报 0.2.9，需沿用现有配置及数据卷更新容器。
 

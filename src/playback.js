@@ -107,7 +107,7 @@ export function createPlaybackSessions({now = Date.now, ttl = 12 * 3600000, maxE
         create(source, url, headers, metadata = {}) { return create({...metadata, kind: 'media', source, url, headers: headers || {}}); },
         // Proxy ticket: authorizes a single proxy request for one absolute URL.
         createProxy(url, headers, metadata = {}) { return create({...metadata, kind: 'proxy', url, headers: headers || {}}); },
-        createCover(source, descriptor, scope, subscription) { return create({kind: 'cover', source, descriptor, scope, subscription}); },
+        createCover(source, descriptor, scope, subscription, webCover) { return create({kind: 'cover', source, descriptor, scope, subscription, webCover}); },
         get,
         // Playback tickets may only drive the source's own proxy route; every
         // other proxy route requires a subscription/management credential.

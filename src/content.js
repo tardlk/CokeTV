@@ -81,13 +81,13 @@ export function createContent({store, runner, netdisk, contextFor, baseUrl, play
         return {url: `/watch/media/${ticket}`, type: mediaType(url, result.type), parses: options, parser: parser ?? null};
     };
     return {
-        async query(request, resolved, query, subscription, {rawImages = false} = {}) {
+        async query(request, resolved, query, subscription, {rawImages = false, webCover = false} = {}) {
             activity?.bind(request, resolved.instance, query, subscription);
             const result = await executor.execute(resolved, query, contextFor(request, resolved.instance, resolved.script, {token: subscription?.token}), 'api', meta => { request.homeCache = meta; });
             if (query.ac === 'detail') activity?.remember(resolved.instance.id, result);
             if (rawImages) return result;
             return sourceImages(result, resolved.instance.id, baseUrl(request), playback,
-                item => covers?.url(resolved,item,baseUrl(request),subscription));
+                item => covers?.url(resolved,item,baseUrl(request),subscription,webCover));
         },
         cover(request,reply,resolved,item) {return covers.serveItem(request,reply,resolved,item);},
         play,

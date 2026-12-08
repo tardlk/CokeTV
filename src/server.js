@@ -381,7 +381,7 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
                 scoped.activity = {...activity.context(request)};
                 const result = await searchWithTimeout(signal => {
                     scoped.sourceSignal = signal;
-                    return content.query(scoped, {script, instance, file: store.scriptPath(script)}, {wd, pg});
+                    return content.query(scoped, {script, instance, file: store.scriptPath(script)}, {wd, pg}, undefined, {webCover: true});
                 }, AGGREGATE_TIMEOUT, request.sourceSignal);
                 return {source: {id: instance.id, name: instance.name}, results: Array.isArray(result?.list) ? result.list.slice(0, 50) : [],
                     pagecount: Number(result?.pagecount) || 1, took: Date.now() - started};
@@ -414,7 +414,7 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
             query = {ac, ids};
         } else if (ac === 'list') query = {ac, t: t || '', pg, ...(ext ? {ext} : {})};
         if (!wd && !ac && request.query.homeRefresh === '1') query.homeRefresh = '1';
-        const result = await content.query(request, {script, instance, file}, query);
+        const result = await content.query(request, {script, instance, file}, query, undefined, {webCover: true});
         if (request.homeCache) reply.header('X-CokeTV-Home-TTL', Math.floor(request.homeCache.remainingMs)).header('Cache-Control', 'no-store');
         return result;
     };

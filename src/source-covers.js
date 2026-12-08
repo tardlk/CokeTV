@@ -8,9 +8,10 @@ import {sourceAvailable} from './paths.js';
 const digest = value => createHash('sha256').update(String(value)).digest('hex');
 const fail = (message, statusCode = 403) => Object.assign(new Error(message), {statusCode});
 const UA = 'Mozilla/5.0';
-// A raster placeholder, never HTML/SVG or an upstream error page.
+// The web UI recognizes the pixel image and renders its own title card.
 const PLACEHOLDER = {type: 'image/png', bytes: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')};
 const DEFERRED = {...PLACEHOLDER};
+const NATIVE_PLACEHOLDER = {type: 'image/jpeg', bytes: readFileSync(new URL('./assets/cover-placeholder.jpg', import.meta.url))};
 const cleanUrl = value => {
     try { if (typeof value !== 'string' || value.length > 8192) return ''; const u = new URL(value); return ['http:','https:'].includes(u.protocol) && !u.username && !u.password ? u.href : ''; }
     catch { return ''; }
@@ -155,12 +156,17 @@ export function createSourceCovers({store, runner, playback, contextFor, guard, 
         })();
         pending.set(key,task); return task;
     };
-    const send = (reply, image) => reply.header('Cache-Control',image===DEFERRED?'private, max-age=3':image===PLACEHOLDER?'private, max-age=60':'private, max-age=3600')
-        .header('X-Content-Type-Options','nosniff').header('Content-Security-Policy',"default-src 'none'").type(image.type).send(image.bytes);
+    const send = (reply, image, webCover = false) => {
+        const missing = image === DEFERRED || image === PLACEHOLDER;
+        const output = missing && !webCover ? NATIVE_PLACEHOLDER : image;
+        const maxAge = image === DEFERRED ? 3 : missing ? 60 : 3600;
+        return reply.header('Cache-Control',`private, max-age=${maxAge}`)
+            .header('X-Content-Type-Options','nosniff').header('Content-Security-Policy',"default-src 'none'").type(output.type).send(output.bytes);
+    };
     return {
-        url(resolved,item,base,subscription) {
+        url(resolved,item,base,subscription,webCover = false) {
             const descriptor = coverDescriptor(item); if (!descriptor) return '';
-            const token = playback.createCover(resolved.instance.id,descriptor,scope(resolved),subScope(subscription));
+            const token = playback.createCover(resolved.instance.id,descriptor,scope(resolved),subScope(subscription),webCover);
             return `${base}/watch/covers/${token}`;
         },
         async serve(request,reply) {
@@ -168,7 +174,7 @@ export function createSourceCovers({store, runner, playback, contextFor, guard, 
             if (!payload || payload.kind !== 'cover') throw fail('封面链接已过期，请刷新目录');
             const resolved = authorize(payload);
             const image = await get(request,resolved,payload.descriptor,payload.scope);
-            authorize(payload); return send(reply,image);
+            authorize(payload); return send(reply,image,payload.webCover);
         },
         async serveItem(request,reply,resolved,item) {
             const descriptor = coverDescriptor(item); if (!descriptor) throw fail('封面信息无效');

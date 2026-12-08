@@ -21,7 +21,7 @@ async function fixture(t,options={}) {
  const service=createSourceCovers({store,runner,playback:sessions,contextFor:()=>({}),guard:async()=>[],primaryTimeout:25,imageTimeout:50,budgetMs:250,
   request:async(o,g)=>{calls.push(o);return options.request?options.request(o,g):{status:o.url.includes('primary')?404:200,data:o.url.includes('primary')?Buffer.from('not found'):png};},...options.settings});
  t.after(async()=>{service.close();await fs.rm(directory,{recursive:true,force:true});});
- const url=(value=item,sub)=>service.url(resolved,value,'http://fixture.invalid',sub);
+ const url=(value=item,sub)=>service.url(resolved,value,'http://fixture.invalid',sub,true);
  const serve=async(u=url())=>{const r=reply();await service.serve({...context,params:{ticket:new URL(u).pathname.split('/').pop()}},r);return r;};
  return {service,url,serve,calls,lookups,logs,store,resolved,sessions,directory};
 }
@@ -114,6 +114,23 @@ test('原生drpy3网页与TVBox只返回票据，取图时才运行候选，HEAD
  const img=await fetch(web.list[0].vod_pic);assert.deepEqual(Buffer.from(await img.arrayBuffer()),png);const head=await fetch(tv.list[0].vod_pic,{method:'HEAD'});assert.equal(head.status,200);assert.equal((await head.arrayBuffer()).byteLength,0);assert.equal(calls.length,2);
  const tampered=new URL(web.list[0].vod_pic);tampered.searchParams.set('url','http://169.254.169.254');const ok=await fetch(tampered);assert.equal(ok.status,200);assert.equal(calls.length,2);
  f.app.store.state.subscriptions.find(s=>s.id==='cover-sub').token='rotated';assert.equal((await fetch(tv.list[0].vod_pic)).status,403);
+});
+test('真实 TVBox 订阅收到可显示的缺图 JPEG，网页继续使用像素占位渲染片名卡',async t=>{
+ let requests=0;
+ const f=await appFixture(t,async()=>{requests++;return {status:404,data:Buffer.alloc(0)};});
+ const config=await (await fetch(f.base+'/tvbox/cover-sub-token')).json();
+ const tv=await (await fetch(config.sites[0].api)).json();
+ const web=await (await fetch(f.base+'/watch/sources/'+f.source.id)).json();
+ assert.equal(requests,0);
+ const [native,browser]=await Promise.all([fetch(tv.list[0].vod_pic),fetch(web.list[0].vod_pic)]);
+ assert.equal(native.status,200);assert.equal(native.headers.get('content-type'),'image/jpeg');
+ const bytes=Buffer.from(await native.arrayBuffer());assert.ok(bytes.length>1000);assert.equal(rasterType(bytes),'image/jpeg');
+ assert.equal(browser.status,200);assert.equal(browser.headers.get('content-type'),'image/png');
+ assert.deepEqual(Buffer.from(await browser.arrayBuffer()),png);
+ const head=await fetch(tv.list[0].vod_pic,{method:'HEAD'});
+ assert.equal(head.status,200);assert.equal(head.headers.get('content-type'),'image/jpeg');
+ assert.equal(Number(head.headers.get('content-length')),bytes.length);assert.equal((await head.arrayBuffer()).byteLength,0);
+ assert.equal(requests,2);
 });
 test('Emby目录存原始封面引用，跨重启和Host变化仍按需回退，保持订阅鉴权',async t=>{
  let calls=0;const f=await appFixture(t,async o=>{calls++;return{status:o.url.includes('broken')?404:200,data:o.url.includes('broken')?Buffer.from('missing'):png};});
