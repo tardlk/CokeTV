@@ -4,9 +4,11 @@
 
 ## 0. 当前接手入口（先看本节）
 
+- **当前 latest（2026-12-08，重排占位海报）**：`ghcr.io/tardlk/coketv:latest` 与 `:sha-75447ea` 已发布，版本 0.2.10、`linux/amd64`，构建源码 `75447ea9e597ba709581f24ae45a451aa6591ec3`。两标签的匿名清单 digest 均为 `sha256:46ee0e34467ad7852f6adb004882523e3b5d508eb19fe8c4dd9c9016de0ac88e`，image ID 为 `sha256:2a875f8ddb74dbfa8a15f9a39b634a83766e8e217af1bcc667a3e4cab350f92c`，与验收镜像和 revision 一致。[Verify](https://github.com/tardlk/CokeTV/actions/runs/48004760144) 和 [Docker amd64](https://github.com/tardlk/CokeTV/actions/runs/48004760173) 成功，14 项容器检查和容器内 322 项后端回归通过。发布后 NAS `/health` 回报 0.2.9，需沿用现有配置及数据卷更新容器。
+
 - **网页占位海报版式（2026-12-08，0.2.10）**：去掉有片名时的居中图标，将片名、季号与已有备注分别排版。相同剧名的各季使用同一配色，长片名限制三行。仅调整网页缺图状态，继续使用原有海报比例与重试行为。真实海报、占位和重试恢复样本已在本地网页混排核验。
 
-- **当前 latest（2026-12-08，片名卡与封面排队）**：`ghcr.io/tardlk/coketv:latest` 与 `:sha-c758bd7` 已发布，版本 0.2.9、`linux/amd64`，构建源码 `c758bd7d9a34d38b97ffa41046ca613ea4d06211`。两标签的匿名清单 digest 均为 `sha256:3ecb732cecab72b368e7a0da959ea3044fa6df9708dde49111782c8e74187401`，image ID 为 `sha256:825bf2b578fb3db23c9f2017cdbb01f36d5b11e94829890de104a6c54ba0564e`，与发行验收镜像和 revision 一致。[Verify](https://github.com/tardlk/CokeTV/actions/runs/47969999182) 和 [Docker amd64](https://github.com/tardlk/CokeTV/actions/runs/47969999301) 成功，14 项容器检查及容器内 322 项后端回归通过，按原流程发布同一验收镜像。发布后 NAS `/health` 仍回报 0.2.8，需使用原配置和数据卷更新容器。本机未拉取或部署 Docker 镜像。
+- **历史镜像（2026-12-08，片名卡与封面排队）**：`ghcr.io/tardlk/coketv:latest` 与 `:sha-c758bd7` 已发布，版本 0.2.9、`linux/amd64`，构建源码 `c758bd7d9a34d38b97ffa41046ca613ea4d06211`。两标签的匿名清单 digest 均为 `sha256:3ecb732cecab72b368e7a0da959ea3044fa6df9708dde49111782c8e74187401`，image ID 为 `sha256:825bf2b578fb3db23c9f2017cdbb01f36d5b11e94829890de104a6c54ba0564e`，与发行验收镜像和 revision 一致。[Verify](https://github.com/tardlk/CokeTV/actions/runs/47969999182) 和 [Docker amd64](https://github.com/tardlk/CokeTV/actions/runs/47969999301) 成功，14 项容器检查及容器内 322 项后端回归通过，按原流程发布同一验收镜像。发布后 NAS `/health` 仍回报 0.2.8，需使用原配置和数据卷更新容器。本机未拉取或部署 Docker 镜像。
 
 - **网页缺图片名卡（2026-12-08，随 0.2.9 发布）**：首页、分类、搜索、聚合搜索及观看历史和收藏共用 `WatchPoster`。封面加载中显示骨架，缺地址、加载错误或极小占位图显示深色片名卡，保留原有年份和备注。视口内的 CokeTV 封面票据最多重试一次，重试期间保留当前片名卡。临时网页实测同一行真海报和缺图卡高度一致，等待重试后海报在原位替换。`npm test`、`npm run check` 和 `npm run build` 通过。
 
