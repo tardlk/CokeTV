@@ -1,6 +1,6 @@
 <script setup>
 import {computed, ref, watch, onMounted, onBeforeUnmount, defineAsyncComponent, nextTick} from 'vue';
-import {Film, Search, Settings2, UserRound, ArrowLeft, List, Grid2X2, ArrowDownUp, LocateFixed, ListVideo, SkipForward, Heart, Copy, Play, X, Check} from '@lucide/vue';
+import {Film, Search, ArrowLeft, List, Grid2X2, ArrowDownUp, LocateFixed, ListVideo, SkipForward, Copy, Play, X, Check} from '@lucide/vue';
 import {toast} from 'vue-sonner';
 import {resultObject, playlists, plainText, detailText, safeImage, readWatchStorage, saveWatchStorage} from './watch-model.js';
 import {pushRoute} from './navigation.js';
@@ -10,7 +10,6 @@ import WatchCarousel from './WatchCarousel.vue';
 import WatchPoster from './WatchPoster.vue';
 const WebPlayer = defineAsyncComponent(() => import('./WebPlayer.vue'));
 const props = defineProps({sources: Array, api: Function});
-const emit = defineEmits(['close']);
 const enabled = computed(() => props.sources.filter(item => item.enabled));
 function readRoute() {
     const q = new URLSearchParams(location.search);
@@ -24,10 +23,9 @@ const source = computed(() => enabled.value.find(item => item.id === route.value
 const canSearch = computed(() => !!(source.value?.searchable || source.value?.navigation));
 const isNav = computed(() => !!route.value.nav);
 const isPlay = computed(() => route.value.path === '/watch/play');
-const isHistory = computed(() => route.value.path === '/watch/history');
 const home = ref({}), videos = ref([]), navGroups = ref([]), navTruncated = ref(false), pageCount = ref(1), filters = ref({}), detail = ref(null);
 const browseNotice = ref('');
-const loading = ref(false), error = ref(''), playLoading = ref(false), playError = ref(''), media = ref(null), parsers = ref([]), parser = ref('auto'), needsParse = ref(false), resume = ref(0);
+const loading = ref(false), error = ref(''), playLoading = ref(false), playError = ref(''), media = ref(null), parsers = ref([]), parser = ref('auto'), needsParse = ref(false);
 const homePages = new Map();
 const fallbackBanner = ref([]), loadedHomeSource = ref('');
 let bannerLoaded = false;
@@ -38,7 +36,7 @@ function bannerItems(items) {
 const banner = computed(() => source.value?.navigation
     ? loadedHomeSource.value === route.value.source ? bannerItems(home.value.banner) : []
     : fallbackBanner.value);
-const showBanner = computed(() => !!source.value && !isPlay.value && !isHistory.value && !isNav.value && !route.value.search && route.value.category === 'home');
+const showBanner = computed(() => !!source.value && !isPlay.value && !isNav.value && !route.value.search && route.value.category === 'home');
 async function loadBanner() {
     if (source.value?.navigation) return;
     try {
@@ -55,8 +53,7 @@ function openBanner(item) {
     window.scrollTo({top: 0});
 }
 const sourceDialog = ref(false), episodeDialog = ref(false), sourceQuery = ref('');
-const descending = ref(false), coverMode = ref(true), expanded = ref(false), libraryTab = ref('history');
-const historyItems = ref(readWatchStorage('coketv-watch-history')), favorites = ref(readWatchStorage('coketv-watch-favorites'));
+const descending = ref(false), coverMode = ref(true), expanded = ref(false);
 const lines = computed(() => playlists(detail.value));
 const lineIndex = computed(() => Math.min(route.value.line, Math.max(0, lines.value.length - 1)));
 const currentLine = computed(() => lines.value[lineIndex.value]);
@@ -66,8 +63,6 @@ const categories = computed(() => [{type_id: 'home', type_name: '首页'}, ...(h
 const searchEntry = computed(() => canSearch.value && !route.value.search && !isNav.value && route.value.category === 'home' && categories.value.length === 1);
 const activeFilters = computed(() => source.value?.filterable ? home.value.filters?.[route.value.category] || [] : []);
 const pickerSources = computed(() => enabled.value.filter(item => item.name.toLowerCase().includes(sourceQuery.value.toLowerCase())));
-const favorite = computed(() => favorites.value.some(item => item.source === route.value.source && item.vod === route.value.vod));
-const library = computed(() => libraryTab.value === 'history' ? historyItems.value : favorites.value);
 const backdrop = computed(() => ({backgroundImage: `url(${JSON.stringify(safeImage(detail.value?.vod_pic))})`}));
 const searchSuggestions = computed(() => [...new Set((home.value.list || []).map(item => plainText(item.vod_name)).filter(Boolean))].slice(0, 6));
 const searching = computed(() => loading.value && !!(route.value.search || route.value.nav));
@@ -121,8 +116,7 @@ function openVideo(vod) {
     }
     const id = String(vod.vod_id ?? '');
     if (!id) return;
-    const previous = historyItems.value.find(item => item.source === route.value.source && item.vod === id);
-    navigate('/watch/play', {source: route.value.source, vod: id, line: previous?.line || 0, episode: previous?.episode || 0});
+    navigate('/watch/play', {source: route.value.source, vod: id});
     window.scrollTo({top: 0});
 }
 function openNavResult(group, vod) {
@@ -138,7 +132,6 @@ function chooseEpisode(index, line = lineIndex.value) {
 }
 function previousEpisode() { if (currentEpisode.value?.index > 0) chooseEpisode(currentEpisode.value.index - 1); }
 function nextEpisode() { if (currentEpisode.value?.index < (currentLine.value?.episodes.length || 0) - 1) chooseEpisode(currentEpisode.value.index + 1); }
-function episodeEnded() { saveProgress(0, 0, media.value?.context); nextEpisode(); }
 async function locateEpisode() { await nextTick(); document.querySelector('.watch-episode[aria-current="true"]')?.scrollIntoView({behavior: 'smooth', block: 'nearest', inline: 'center'}); }
 async function loadHome(id) {
     const saved = homePages.get(id);
@@ -161,7 +154,6 @@ async function loadData() {
     const version = ++dataVersion; ++playVersion;
     media.value = null; detail.value = null; playError.value = ''; parsers.value = []; needsParse.value = false; parser.value = 'auto';
     error.value = ''; browseNotice.value = ''; loading.value = true; expanded.value = false;
-    if (isHistory.value) { loading.value = false; return; }
     if (!source.value) { loading.value = false; error.value = enabled.value.length ? '此源不存在或已停用，请选择其他源。' : '没有已启用的源，请先在源管理中启用。'; return; }
     const {source: id, vod, category, search: wd, nav, pg} = route.value;
     try {
@@ -208,37 +200,16 @@ async function resolvePlay(autoplay = false) {
     if (!episode || !line || !source.value) return;
     const version = ++playVersion;
     playLoading.value = true; playError.value = ''; media.value = null; needsParse.value = false;
-    const context = {source: route.value.source, vod: route.value.vod, sourceName: source.value.name, vod_name: detail.value.vod_name, vod_pic: safeImage(detail.value.vod_pic), line: lineIndex.value, episode: episode.index, episodeName: episode.name};
     try {
-        const data = await props.api(`/watch/sources/${context.source}/play`, {play: episode.id, flag: line.name, ...(parser.value !== 'auto' ? {parser: Number(parser.value)} : {})});
+        const data = await props.api(`/watch/sources/${source.value.id}/play`, {play: episode.id, flag: line.name, ...(parser.value !== 'auto' ? {parser: Number(parser.value)} : {})});
         if (version !== playVersion) return;
         parsers.value = data.parses || []; needsParse.value = !!data.needsParse;
         if (data.needsParse) { playError.value = parsers.value.length ? '请选择解析线路。' : '此源需要解析，请在设置中添加解析服务或切换播放线路。'; return; }
-        const previous = historyItems.value.find(item => item.source === context.source && item.vod === context.vod && item.line === context.line && item.episode === context.episode);
-        resume.value = previous?.time || 0;
-        media.value = {...data, autoplay, context};
-        saveProgress(resume.value, previous?.duration || 0, context);
+        media.value = {...data, autoplay};
     } catch (failure) { if (version === playVersion) playError.value = failure.message; }
     finally { if (version === playVersion) playLoading.value = false; }
 }
-function saveProgress(time, duration, context) {
-    if (!context || !Number.isFinite(time)) return;
-    historyItems.value = [{...context, time: Math.max(0, time), duration: Number.isFinite(duration) ? duration : 0, updated: Date.now()}, ...historyItems.value.filter(item => item.source !== context.source || item.vod !== context.vod)].slice(0, 100);
-    saveWatchStorage('coketv-watch-history', historyItems.value);
-}
-function toggleFavorite() {
-    if (!detail.value) return;
-    const item = {source: route.value.source, vod: route.value.vod, sourceName: source.value?.name, vod_name: detail.value.vod_name, vod_pic: safeImage(detail.value.vod_pic)};
-    favorites.value = favorite.value ? favorites.value.filter(entry => entry.source !== item.source || entry.vod !== item.vod) : [item, ...favorites.value];
-    saveWatchStorage('coketv-watch-favorites', favorites.value);
-}
 async function copyLink() { try { await navigator.clipboard.writeText(location.href); toast.success('播放页面链接已复制'); } catch { toast.error('复制失败，请复制浏览器地址'); } }
-function openHistory(item) { navigate('/watch/play', {source: item.source, vod: item.vod, line: item.line || 0, episode: item.episode || 0}); }
-function removeHistory(item) {
-    const list = libraryTab.value === 'history' ? historyItems : favorites;
-    list.value = list.value.filter(entry => entry.source !== item.source || entry.vod !== item.vod);
-    saveWatchStorage(`coketv-watch-${libraryTab.value === 'history' ? 'history' : 'favorites'}`, list.value);
-}
 function popstate() { route.value = readRoute(); keyword.value = route.value.search || route.value.nav; }
 // 用原始值拼键做比较：数组 getter 每次返回新数组，Vue 按 Object.is 比较，
 // 会让「整体替换 route」总是触发 loadData，从而在切集/换线路时重载详情、
@@ -272,28 +243,24 @@ onBeforeUnmount(() => { ++dataVersion; ++playVersion; window.removeEventListener
           <p v-if="!searchRecords.length && !searchSuggestions.length">输入影片名，点击搜索或按回车。</p>
         </template>
       </PopoverContent></Popover>
-      <nav class="watch-desktop-nav" aria-label="观影导航">
-        <Button variant="ghost" size="sm" @click="navigate('/watch/history')"><UserRound data-icon="inline-start" />我的</Button>
-        <Button variant="ghost" size="sm" @click="emit('close')"><Settings2 data-icon="inline-start" />管理后台</Button>
-      </nav>
     </div></header>
     <div v-if="isPlay && safeImage(detail?.vod_pic)" class="watch-backdrop" :style="backdrop" />
     <WatchCarousel v-if="showBanner && banner.length" :items="banner" @select="openBanner" />
     <main :class="['watch-main',{'watch-play-main':isPlay,'watch-home-main':showBanner && banner.length}]">
-      <template v-if="isHistory">
-        <div class="watch-library-heading"><h1>我的</h1></div>
-        <Tabs v-model="libraryTab"><TabsList><TabsTrigger value="history">观看历史</TabsTrigger><TabsTrigger value="favorites">我的收藏</TabsTrigger></TabsList></Tabs>
-        <div v-if="library.length" class="watch-video-grid watch-library"><article v-for="item in library" :key="item.source+item.vod" class="watch-video-card"><button @click="openHistory(item)"><WatchPoster :src="item.vod_pic" :title="item.vod_name" :remark="item.episodeName" /><h3>{{item.vod_name}}</h3><p>{{item.sourceName}}</p></button><Button variant="ghost" size="icon-sm" :aria-label="'移除'+item.vod_name" class="watch-remove" @click="removeHistory(item)"><X /></Button></article></div>
-        <Empty v-else><EmptyHeader><EmptyMedia variant="icon"><Film /></EmptyMedia><EmptyTitle>{{libraryTab==='history'?'暂无观看历史':'暂无收藏'}}</EmptyTitle><EmptyDescription>选择源并打开影片，开始观看。</EmptyDescription></EmptyHeader><EmptyContent><Button @click="backToBrowse">浏览影片</Button></EmptyContent></Empty>
-      </template>
-      <template v-else-if="isPlay">
+      <template v-if="isPlay">
         <template v-if="detail">
           <div class="watch-player-frame">
             <iframe v-if="media?.iframe" :src="media.iframe" title="网页解析播放器" allow="autoplay; fullscreen; picture-in-picture" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-presentation" allowfullscreen />
-            <WebPlayer v-else :media="media" :resume="resume" :previous="currentEpisode?.index>0" :next="currentEpisode?.index<(currentLine?.episodes.length||0)-1" @previous="previousEpisode" @next="nextEpisode" @ended="episodeEnded" @progress="saveProgress" @error="playError=$event" />
+            <WebPlayer v-else :media="media" :previous="currentEpisode?.index>0" :next="currentEpisode?.index<(currentLine?.episodes.length||0)-1" @previous="previousEpisode" @next="nextEpisode" @ended="nextEpisode" @error="playError=$event" />
             <div v-if="playLoading || playError || !currentEpisode" class="watch-player-message" role="status"><span v-if="playLoading" class="watch-loading-icon"><Play /></span><p>{{playLoading?'正在获取播放地址…':playError||'此影片暂无可播放剧集'}}</p><Button v-if="!playLoading && currentEpisode && !needsParse" variant="secondary" size="sm" @click="resolvePlay(true)">重试</Button></div>
           </div>
-          <div class="watch-detail-heading"><h1>{{detail.vod_name}}</h1><div class="watch-detail-actions"><Button variant="ghost" size="icon-sm" aria-label="返回影视站" title="返回影视站" @click="backToBrowse"><ArrowLeft /></Button><Button variant="ghost" size="icon-sm" :aria-label="favorite?'取消收藏':'收藏影片'" :aria-pressed="favorite" :class="{'watch-favorited':favorite}" @click="toggleFavorite"><Heart /></Button><Button variant="ghost" size="icon-sm" aria-label="复制播放页面链接" @click="copyLink"><Copy /></Button></div></div>
+          <div class="watch-detail-heading">
+            <h1>{{detail.vod_name}}</h1>
+            <div class="watch-detail-actions">
+              <Button variant="ghost" size="icon-sm" aria-label="返回影视站" title="返回影视站" @click="backToBrowse"><ArrowLeft /></Button>
+              <Button variant="ghost" size="icon-sm" aria-label="复制播放页面链接" @click="copyLink"><Copy /></Button>
+            </div>
+          </div>
           <div v-if="detailText(detail.vod_content)" class="watch-description"><p :class="{'watch-description-expanded':expanded}" @click="expanded=!expanded">{{detailText(detail.vod_content)}}</p></div>
           <div v-if="parsers.length && (needsParse || parser!=='auto')" class="watch-parser"><Field><FieldLabel for="watch-parser">解析线路</FieldLabel><NativeSelect id="watch-parser" v-model="parser" @update:model-value="resolvePlay(true)"><option value="auto">自动选择</option><option v-for="item in parsers" :key="item.index" :value="String(item.index)">{{item.name}}</option></NativeSelect></Field></div>
           <section class="watch-episodes" aria-label="剧集">
@@ -336,7 +303,9 @@ onBeforeUnmount(() => { ++dataVersion; ++playVersion; window.removeEventListener
       </template>
       <Alert v-if="error" class="watch-error" variant="destructive"><AlertTitle>加载失败</AlertTitle><AlertDescription>{{error}}<div class="flex gap-2 mt-3"><Button variant="outline" size="sm" @click="loadData">重试</Button><Button variant="outline" size="sm" @click="sourceDialog=true">切换源</Button></div></AlertDescription></Alert>
     </main>
-    <nav class="watch-mobile-nav" aria-label="观影导航"><a href="/watch" aria-haspopup="dialog" :aria-expanded="sourceDialog" :aria-current="!isHistory?'page':undefined" @click.prevent="openSites"><Film /><span>影视站</span></a><a href="/watch/history" :aria-current="isHistory?'page':undefined" @click.prevent="navigate('/watch/history')"><UserRound /><span>我的</span></a><a href="/admin" @click.prevent="emit('close')"><Settings2 /><span>管理后台</span></a></nav>
+    <nav class="watch-mobile-nav" aria-label="观影导航">
+      <a href="/watch" aria-haspopup="dialog" :aria-expanded="sourceDialog" aria-current="page" @click.prevent="openSites"><Film /><span>影视站</span></a>
+    </nav>
     <Dialog v-model:open="sourceDialog"><DialogContent class="watch-theme dark watch-source-dialog"><DialogHeader><DialogTitle>选择影视源</DialogTitle><DialogDescription class="sr-only">选择已启用的源浏览影片。</DialogDescription></DialogHeader><InputGroup><InputGroupInput v-model="sourceQuery" placeholder="搜索源" aria-label="搜索影视源" /><InputGroupAddon><Search /></InputGroupAddon></InputGroup><div class="watch-source-list"><button v-for="item in pickerSources" :key="item.id" @click="selectSource(item.id)"><Film /><span>{{item.name}}</span><Badge v-if="item.navigation" variant="outline">导航</Badge><Check v-if="item.id===source?.id" /></button><p v-if="!pickerSources.length">没有匹配的源</p></div></DialogContent></Dialog>
     <Dialog v-model:open="episodeDialog"><DialogContent class="watch-theme dark watch-episode-dialog"><DialogHeader><DialogTitle>选集</DialogTitle><DialogDescription class="sr-only">{{detail?.vod_name}}</DialogDescription></DialogHeader><Tabs v-if="lines.length>1" :model-value="String(lineIndex)" @update:model-value="chooseEpisode(0,Number($event))"><TabsList class="watch-line-tabs"><TabsTrigger v-for="(line,index) in lines" :key="index" :value="String(index)">{{line.name}}</TabsTrigger></TabsList></Tabs><div class="watch-episode-list"><button v-for="episode in episodes" :key="episode.index" class="watch-episode" :aria-current="episode.index===currentEpisode?.index?'true':undefined" @click="chooseEpisode(episode.index)">{{episode.name}}</button></div></DialogContent></Dialog>
   </div>

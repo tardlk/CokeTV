@@ -23,7 +23,6 @@ export default {
         const watching = ref(!isAdminPath());
         const publicSources = ref(null), watchLoading = ref(false), watchError = ref('');
         async function openWatch() { pushRoute('/'); watching.value = true; await loadWatch(); }
-        async function closeWatch() { pushRoute('/admin'); workspaceSource.value = null; page.value = 'sources'; watching.value = false; await loadAdminAccess(); }
         async function applyRoute() {
             workspaceSource.value = null; page.value = 'sources';
             watching.value = !isAdminPath();
@@ -82,6 +81,7 @@ export default {
             } catch (error) { notify(error.message, true); }
         }
         async function loadWatch() {
+            if (location.pathname === '/watch/history') replaceRoute('/watch' + location.search + location.hash);
             watchLoading.value = true; watchError.value = '';
             try { publicSources.value = await watchApi('/watch/sources'); }
             catch (error) { watchError.value = error.message; }
@@ -207,15 +207,15 @@ export default {
         }
         onMounted(async () => { window.addEventListener('popstate', syncWatch); await syncWatch(); });
         onBeforeUnmount(() => window.removeEventListener('popstate', syncWatch));
-        return {workspace,removeSelected,publicSources,watchLoading,watchError,watchApi,loadWatch,watching,openWatch,closeWatch,requiresSetup,accessLoading,newPassword,confirmPassword,createPassword,requestFile,renameSource,saveName,pageSize,openLinks,modalTitle, workspaceSource, closeWorkspace, api, state, page, query, engine, selected, currentPage, totalPages, visible, filtered, sources, scriptRows, enabledCount, auth, login, loginError, busy, modal, form, confirming,
+        return {workspace,removeSelected,publicSources,watchLoading,watchError,watchApi,loadWatch,watching,openWatch,requiresSetup,accessLoading,newPassword,confirmPassword,createPassword,requestFile,renameSource,saveName,pageSize,openLinks,modalTitle, workspaceSource, closeWorkspace, api, state, page, query, engine, selected, currentPage, totalPages, visible, filtered, sources, scriptRows, enabledCount, auth, login, loginError, busy, modal, form, confirming,
             action, signIn, toggle, selectVisible, switchSource, batch, editScript, newScript, saveScript, upload, removeSource, openSubscription, saveSubscription, subscriptionBase, subscriptionUrl, catSubscriptionUrl, copy, preview, deleteSub, resetToken, logout, acceptConfirm, load, download, appVersion};
     }
 };
 </script>
 <template>
   <Toaster rich-colors position="bottom-right" />
-  <WatchApp v-if="watching && publicSources" :sources="publicSources" :api="watchApi" @close="closeWatch" />
-  <div v-else-if="watching" class="login-layout"><Alert v-if="watchError"><AlertTitle>观影页面加载失败</AlertTitle><AlertDescription>{{watchError}}<Button variant="outline" size="sm" :disabled="watchLoading" @click="loadWatch">重试</Button><Button variant="ghost" size="sm" @click="closeWatch">管理后台</Button></AlertDescription></Alert><Skeleton v-else class="h-52 w-80" /></div>
+  <WatchApp v-if="watching && publicSources" :sources="publicSources" :api="watchApi" />
+  <div v-else-if="watching" class="login-layout"><Alert v-if="watchError"><AlertTitle>观影页面加载失败</AlertTitle><AlertDescription>{{watchError}}<Button variant="outline" size="sm" :disabled="watchLoading" @click="loadWatch">重试</Button></AlertDescription></Alert><Skeleton v-else class="h-52 w-80" /></div>
   <div v-else-if="accessLoading" class="login-layout"><Skeleton class="h-52 w-80" /></div>
   <div v-else-if="requiresSetup" class="login-layout"><section class="login-form-area"><form class="login-form" @submit.prevent="createPassword"><div><h2>CokeTV 管理后台</h2><p>首次进入管理后台，请创建访问密码。</p></div><FieldGroup><Field><FieldLabel for="new-password">新密码</FieldLabel><Input id="new-password" v-model="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="200" :disabled="busy" required autofocus /></Field><Field :data-invalid="!!loginError"><FieldLabel for="confirm-password">确认密码</FieldLabel><Input id="confirm-password" v-model="confirmPassword" type="password" autocomplete="new-password" :disabled="busy" :aria-invalid="!!loginError" required /><FieldError v-if="loginError">{{loginError}}</FieldError></Field></FieldGroup><Button type="submit" :disabled="busy">{{busy?'创建中…':'创建并进入'}}</Button><Button type="button" variant="ghost" @click="openWatch">返回观影</Button></form></section></div>
   <div v-else-if="!auth || !state" class="login-layout">

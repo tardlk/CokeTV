@@ -2,7 +2,7 @@ import {beforeEach, afterEach, describe, it, vi, expect} from 'vitest';
 import {mount, flushPromises} from '@vue/test-utils';
 import App from '../../web/App.vue';
 import {registerUI} from '../../web/register-ui.js';
-vi.mock('../../web/WatchApp.vue', () => ({__esModule: true, default: {props: ['sources', 'api'], emits: ['close'], template: '<div class="public-watch"><button @click="$emit(\'close\')">管理后台</button><span v-for="source in sources">{{source.name}}</span></div>'}}));
+vi.mock('../../web/WatchApp.vue', () => ({__esModule: true, default: {props: ['sources', 'api'], template: '<div class="public-watch"><span v-for="source in sources">{{source.name}}</span></div>'}}));
 vi.mock('../../web/SourceWorkspace.vue', () => ({__esModule: true, default: {props: ['source'], template: '<div class="workspace-shell">编辑 {{source.name}}</div>'}}));
 let wrapper, requests, setup;
 const publicSources = [{id: 'source', name: '公开影视源', enabled: true, searchable: true, filterable: true, script: {engine: 'dr3'}}];
@@ -29,8 +29,9 @@ async function start(path = '/') {
     await flushPromises();
 }
 describe('观影公开，管理需要密码', () => {
-    it.each(['/', '/watch', '/watch/play?source=source&vod=one', '/watch/history'])('%s 匿名直接进入观影，不读取管理状态或发送管理凭据', async path => {
+    it.each(['/', '/watch', '/watch/play?source=source&vod=one', '/watch/history?source=source'])('%s 匿名直接进入观影，不读取管理状态或发送管理凭据', async path => {
         await start(path);
+        if (path.startsWith('/watch/history')) expect(location.pathname + location.search).toBe('/watch?source=source');
         expect(wrapper.find('.public-watch').text()).toContain('公开影视源');
         expect(wrapper.find('#login-password').exists()).toBe(false);
         expect(requests.map(item => item.url)).toEqual(['/watch/sources']);
@@ -41,14 +42,14 @@ describe('观影公开，管理需要密码', () => {
         setup = true; await start();
         expect(wrapper.find('.public-watch').exists()).toBe(true);
         expect(wrapper.find('#new-password').exists()).toBe(false);
-        await wrapper.find('.public-watch button').trigger('click'); await flushPromises();
+        history.pushState({}, '', '/admin'); window.dispatchEvent(new PopStateEvent('popstate')); await flushPromises();
         expect(location.pathname).toBe('/admin'); expect(wrapper.find('#new-password').exists()).toBe(true);
         expect(requests.some(item => item.url === '/admin/state')).toBe(false);
         await wrapper.findAll('button').find(item => item.text() === '返回观影').trigger('click'); await flushPromises();
         expect(location.pathname).toBe('/'); expect(wrapper.find('.public-watch').exists()).toBe(true);
     });
     it('进入管理才输入密码，登录后能管理，退出清除凭据并可返回匿名观影', async () => {
-        await start(); await wrapper.find('.public-watch button').trigger('click'); await flushPromises();
+        await start('/admin');
         expect(wrapper.find('#login-password').exists()).toBe(true); expect(wrapper.find('.source-table').exists()).toBe(false);
         await wrapper.find('#login-password').setValue('admin-password'); await wrapper.find('form').trigger('submit'); await flushPromises();
         expect(wrapper.find('.source-table').exists()).toBe(true);
@@ -62,6 +63,12 @@ describe('观影公开，管理需要密码', () => {
         await start(path); expect(wrapper.find('#login-password').exists()).toBe(true);
         expect(wrapper.find('.workspace-shell').exists()).toBe(false);
         expect(wrapper.find('.public-watch').exists()).toBe(false);
+    });
+    it('观影加载失败只提供重试入口', async () => {
+        fetch.mockImplementationOnce(async () => ({ok: false, json: async () => ({error: '源列表不可用'})}));
+        await start();
+        expect(wrapper.text()).toContain('观影页面加载失败');
+        expect(wrapper.findAll('button').map(button => button.text().trim())).toEqual(['重试']);
     });
     it('已有管理凭据也不附带到公开观影请求', async () => {
         sessionStorage.setItem('coketv-access', btoa(':admin-password')); await start();

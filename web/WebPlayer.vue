@@ -3,10 +3,10 @@ import {ref, onMounted, onBeforeUnmount, watch} from 'vue';
 import Artplayer from 'artplayer';
 import Hls from 'hls.js';
 
-const props = defineProps({media: Object, resume: Number, previous: Boolean, next: Boolean});
-const emit = defineEmits(['previous', 'next', 'ended', 'progress', 'error']);
+const props = defineProps({media: Object, previous: Boolean, next: Boolean});
+const emit = defineEmits(['previous', 'next', 'ended', 'error']);
 const container = ref(null);
-let art, transport, probe, generation = 0, lastProgress = 0, activeContext;
+let art, transport, probe, generation = 0;
 function clearTransport() { probe?.abort(); probe = null; transport?.destroy(); transport = null; }
 function icon(component) { return component === 'prev' ? '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M5 4h2v16H5zM19 4v16L8 12z"/></svg>' : '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M17 4h2v16h-2zM5 4v16l11-8z"/></svg>'; }
 function report(message) { emit('error', message); }
@@ -15,8 +15,7 @@ function formatTime(seconds) { const value = Math.max(0, Math.floor(seconds || 0
 function updateTime() { const layer = art?.layers['watch-time']; if (layer) { layer.children[0].textContent = formatTime(art.currentTime); layer.children[1].textContent = formatTime(art.duration); } }
 function loadMedia() {
     if (!art) return;
-    generation++; clearTransport(); lastProgress = 0;
-    activeContext = props.media?.context;
+    generation++; clearTransport();
     if (!props.media?.url) { art.pause(); art.video.removeAttribute('src'); art.video.load(); return; }
     art.type = props.media.type || 'auto';
     art.url = props.media.url;
@@ -25,7 +24,7 @@ function loadMedia() {
 onMounted(() => {
     art = new Artplayer({
         container: container.value, url: '', theme: '#34d399', lang: 'zh-cn', volume: .7,
-        autoplay: false, autoSize: false, fullscreen: true,
+        autoplay: false, autoPlayback: false, autoSize: false, fullscreen: true,
         setting: true, playbackRate: true, aspectRatio: true,
         hotkey: true, mutex: true, miniProgressBar: true, playsInline: true,
         moreVideoAttr: {'aria-label': '视频播放器', playsinline: true},
@@ -42,12 +41,11 @@ onMounted(() => {
             flv: loadTransport, ts: loadTransport,
         },
     });
-    art.on('video:loadedmetadata', () => { updateTime(); if (props.resume > 0 && props.resume < art.duration - 2) art.currentTime = props.resume; if (props.media?.autoplay) art.play().catch(() => {}); });
-    art.on('video:timeupdate', () => {
+    art.on('video:loadedmetadata', () => {
         updateTime();
-        if (Math.abs(art.currentTime - lastProgress) >= 5) { lastProgress = art.currentTime; emit('progress', art.currentTime, art.duration, activeContext); }
+        if (props.media?.autoplay) art.play().catch(() => {});
     });
-    art.on('video:pause', () => emit('progress', art.currentTime, art.duration, activeContext));
+    art.on('video:timeupdate', updateTime);
     art.on('video:ended', () => emit('ended'));
     art.on('video:error', () => { if (props.media?.url) report(mediaFailure('视频无法播放，请重试或切换线路；浏览器可能不支持此视频的编码。')); });
     loadMedia();
@@ -97,6 +95,6 @@ async function loadTransport(video, url, detectedType) {
     player.on(mpegts.Events.ERROR, () => report(mediaFailure('视频加载失败，请重试或切换线路。')));
 }
 watch(() => props.media, loadMedia);
-onBeforeUnmount(() => { generation++; clearTransport(); if (art) { emit('progress', art.currentTime, art.duration, activeContext); art.destroy(false); art = null; } });
+onBeforeUnmount(() => { generation++; clearTransport(); if (art) { art.destroy(false); art = null; } });
 </script>
 <template><div ref="container" class="watch-player" /></template>

@@ -7,7 +7,7 @@ import {playlists} from '../../web/watch-model.js';
 
 let wrapper, api, pending;
 // 轻量替身：真实 WebPlayer 会拉起 ArtPlayer/HLS.js，这里只暴露 media prop 供断言。
-const PlayerStub = defineComponent({name: 'WebPlayer', props: ['media', 'resume', 'previous', 'next'], template: '<div class="player-stub" />'});
+const PlayerStub = defineComponent({name: 'WebPlayer', props: ['media', 'previous', 'next'], emits: ['ended'], template: '<div class="player-stub" />'});
 const sources = [{id: 'a', name: '测试源', enabled: true, searchable: true, filterable: true, script: {engine: 'dr3'}}, {id: 'disabled', name: '停用源', enabled: false, script: {engine: 'py'}}];
 const detail = {vod_id: 'one', vod_name: '样本电影', vod_content: '<p>影片简介</p>', vod_play_from: '主线$$$备用', vod_play_url: '第1集$https://fixture.invalid/1.m3u8#第2集$https://fixture.invalid/2.mp4$$$正片$https://fixture.invalid/backup.mp4'};
 beforeEach(() => {
@@ -68,7 +68,7 @@ describe('网页观影流程', () => {
         expect(playlists({...detail, vod_play_url: '正片$https://fixture.invalid/a$b'}).at(0).episodes[0].id).toBe('https://fixture.invalid/a$b');
         expect(playlists(detail).map(item => item.episodes.length)).toEqual([2, 1]);
     });
-    it('浏览、搜索、详情、选集、切换线路和收藏形成完整流程', async () => {
+    it('浏览、搜索、详情、选集和切换线路形成完整流程', async () => {
         await start(); expect(wrapper.findAll('.watch-video-card')).toHaveLength(1);
         await wrapper.find('[aria-label="搜索影片"]').setValue('样本'); await wrapper.find('form').trigger('submit'); await flushPromises();
         expect(api.mock.calls.some(([url]) => url.includes('wd=%E6%A0%B7%E6%9C%AC'))).toBe(true);
@@ -79,8 +79,20 @@ describe('网页观影流程', () => {
         expect(api).toHaveBeenLastCalledWith('/watch/sources/a/play', {play: 'https://fixture.invalid/2.mp4', flag: '主线'});
         await wrapper.findAll('[role="tab"]').find(item => item.text() === '备用').trigger('mousedown', {button: 0}); await flushPromises();
         expect(api).toHaveBeenLastCalledWith('/watch/sources/a/play', {play: 'https://fixture.invalid/backup.mp4', flag: '备用'});
-        await wrapper.find('[aria-label="收藏影片"]').trigger('click'); expect(JSON.parse(localStorage.getItem('coketv-watch-favorites'))[0].vod).toBe('one');
-        expect(wrapper.find('[aria-label="取消收藏"]').exists()).toBe(true);
+        expect(wrapper.get('[aria-label="复制播放页面链接"]').exists()).toBe(true);
+        expect(wrapper.find('[aria-label="收藏影片"], [aria-label="取消收藏"]').exists()).toBe(false);
+        expect(localStorage.getItem('coketv-watch-history')).toBeNull();
+        expect(localStorage.getItem('coketv-watch-favorites')).toBeNull();
+    });
+    it('打开影片忽略旧观看进度，播完自动换集且不更新旧记录', async () => {
+        const previous = JSON.stringify([{source: 'a', vod: 'one', line: 1, episode: 0, time: 123}]);
+        localStorage.setItem('coketv-watch-history', previous);
+        await start();
+        await wrapper.get('.watch-video-card button').trigger('click'); await flushPromises();
+        expect(api).toHaveBeenLastCalledWith('/watch/sources/a/play', {play: 'https://fixture.invalid/1.m3u8', flag: '主线'});
+        wrapper.findComponent(PlayerStub).vm.$emit('ended'); await flushPromises();
+        expect(api).toHaveBeenLastCalledWith('/watch/sources/a/play', {play: 'https://fixture.invalid/2.mp4', flag: '主线'});
+        expect(localStorage.getItem('coketv-watch-history')).toBe(previous);
     });
     it('点击搜索框打开下拉，点击搜索图标提交关键词并显示搜索状态', async () => {
         await start();
@@ -158,9 +170,10 @@ describe('网页观影流程', () => {
         expect(document.querySelector('.watch-search-panel').textContent).toContain('此源不支持搜索');
         expect(api).not.toHaveBeenCalled();
     });
-    it('移除桌面三处选源按钮，搜索面板和手机底栏仍可切换源', async () => {
+    it('网页仅通过搜索面板等选源入口和手机影视站切换源', async () => {
         await start(undefined, [...sources, {...sources[0], id: 'b', name: '第二源'}]);
-        expect(wrapper.find('.watch-desktop-nav').findAll('button').map(item => item.text().trim())).toEqual(['我的', '管理后台']);
+        expect(wrapper.find('.watch-desktop-nav, a[href="/admin"], a[href="/watch/history"]').exists()).toBe(false);
+        expect(wrapper.get('.watch-mobile-nav').findAll('a').map(item => item.text().trim())).toEqual(['影视站']);
         expect(wrapper.find('.watch-browse-toolbar > button').exists()).toBe(false);
         expect(wrapper.find('.watch-source-fab, [aria-label="选择影视源"]').exists()).toBe(false);
         await wrapper.find('[aria-label="搜索影片"]').trigger('focus'); await flushPromises();
@@ -196,9 +209,8 @@ describe('网页观影流程', () => {
         await start('/watch/play?source=a&vod=one');
         pending = null; await button('第2集').trigger('click'); await flushPromises();
         resolveFirst({url: '/watch/media/stale'}); await flushPromises();
-        expect(wrapper.find('.player-stub').exists()).toBe(true);
-        const historyItem = JSON.parse(localStorage.getItem('coketv-watch-history'))[0];
-        expect(historyItem.episode).toBe(1);
+        expect(wrapper.findComponent(PlayerStub).props('media').url).toBe('/watch/media/fixture');
+        expect(wrapper.get('.watch-episode[aria-current="true"]').text()).toBe('第2集');
     });
     it('选集/切线路只解析播放、不重载详情、不重建播放器且保持自动播放', async () => {
         await start('/watch/play?source=a&vod=one');
