@@ -4,13 +4,15 @@
 
 ## 0. 当前接手入口（先看本节）
 
+- **当前 latest（2026-12-09，精简网页站点按钮）**  `ghcr.io/tardlk/coketv:latest` 与 `:sha-c549953` 已发布。版本 0.2.13、`linux/amd64`，构建源码 `c54995343357b6660e416878199830fbef105b77`。匿名核对两标签的清单 digest 均为 `sha256:0a2d747ca4cea9af81e73307af8dbdf46339f40366a5bfffaf7a834f304c6353`，image ID 为 `sha256:9804cfd150f49051ef9e10a93bfdad69c37cc0b412c281c8f60fb9421e35d5dd`，与验收镜像和 revision 一致。移除桌面顶部“影视站”、分类栏右侧站点按钮和右下角悬浮按钮，搜索框的切换入口可用。14 项容器检查、323 项容器后端回归及 93 项界面测试通过。发布后 NAS `/health` 回报 0.2.12。[Verify](https://github.com/tardlk/CokeTV/actions/runs/48214206237) · [Docker amd64](https://github.com/tardlk/CokeTV/actions/runs/48214206225)
+
 - **懂片帝三条线路修复（2026-12-09，脚本 1.0.2）** 《凡人修仙传》第 1 集的高清-官方B返回无扩展名且带 `mime_type=video_mp4` 的头条 CDN 地址。脚本现在按 MP4 返回，并过滤该 CDN 会拒绝的页面请求头。西瓜资源和电影天堂资源在缺 User-Agent 时返回 403，脚本为这两组媒体域名补默认 User-Agent，优先保留源端给出的值。NAS 已原位更新，脚本 SHA256 为 `c8c38c87b33a02ea8db360b5b104dcb53a6f6dd11663ec34829a3ed6a61ca4cf`。网页实机三条均起播，分别为 720p、1080p、1080p，TVBox 订阅接口取链及上游媒体验证通过。第 1 集 37 条线路取流由 29 条恢复至 32 条。4 项脚本回归及宿主测试、检查、构建通过。现有源实例、订阅、设置、ENV、账号和其他脚本校验一致。
 
 - **Auete 入口迁移与搜索恢复（2026-12-09，脚本 1.0.1）** NAS 访问旧入口 `www.au1080.top` 超时，首页空列表，搜索超出 6 秒。脚本切换到官方发布的 `www.au325.com`，以已验证的 `www.aeete.com` 为公用备用入口，保留自定义 `AU_HOST` 和旧条目及选集 ID。分类页按页并行搜索，所有请求共用 4.75 秒预算。无站内已验证会话时仍按公开分类列表匹配近期内容。NAS 已原位更新，脚本 SHA256 为 `bcce0fe668d755253becf5b33f68e8594473705bac7d07a259f722f13721d314`。网页和 TVBox 订阅首页均返回 39 条，搜索“异人之下”各返回 2 条。原域名格式的《风生水起2026》详情及选集可用，网页 HLS 清单 HTTP 200，TVBox 接口取链成功。现有源实例、订阅、设置、ENV、账号和其他脚本校验一致。4 项脚本回归和宿主测试、检查、构建通过。
 
 - **4KVM 首页名次图标（2026-12-09，脚本 1.0.4）** 源站榜单在影片海报前放置数字 SVG，且榜单与其他板块共用影片卡片类。脚本现在跳过名次图标，首页合并已有正常卡片的榜单副本，并保留榜单独有作品。NAS 已原位更新，脚本 SHA256 为 `6af9eda5306b58a591095dac6e327b5e5f14e69244161a9d180095ef09524b1e`。网页和 TVBox 订阅首页实测均为 104 条、零数字图标，原 8 部作品均保留正式海报。搜索、电影分类与详情分集抽查通过。现有源实例、订阅、设置、ENV、网盘账号和其他脚本的部署前后校验一致。私有 ZIP 已更新，宿主继续使用 0.2.12。
 
-- **当前 latest（2026-12-08，TVBox 缺图片名卡）**  `ghcr.io/tardlk/coketv:latest` 与 `:sha-ee37636` 已发布。版本 0.2.12、`linux/amd64`，构建源码 `ee3763693f703e48336d2f91e84cb3a229bf1b0c`。匿名读取两标签的清单 digest 均为 `sha256:e00888cc85cb2f2b0643bd8b31dd61178a0e82ecb5c17561d2faa9525ea4c3c0`，image ID 为 `sha256:87b8386d14a331f17f6750e5543f033d30c4772e73e091ad9e4c9b65d2a0134e`，与验收镜像和 revision 一致。14 项容器检查和容器内 323 项后端回归通过，包含 TVBox 片名卡 JPEG。发布后 NAS `/health` 回报 0.2.11。[Verify](https://github.com/tardlk/CokeTV/actions/runs/48017247125) · [Docker amd64](https://github.com/tardlk/CokeTV/actions/runs/48017246875)
+- **历史镜像（2026-12-08，TVBox 缺图片名卡）**  固定标签 `ghcr.io/tardlk/coketv:sha-ee37636`。版本 0.2.12、`linux/amd64`，构建源码 `ee3763693f703e48336d2f91e84cb3a229bf1b0c`。发布时核对的清单 digest 为 `sha256:e00888cc85cb2f2b0643bd8b31dd61178a0e82ecb5c17561d2faa9525ea4c3c0`，image ID 为 `sha256:87b8386d14a331f17f6750e5543f033d30c4772e73e091ad9e4c9b65d2a0134e`，与验收镜像和 revision 一致。14 项容器检查和容器内 323 项后端回归通过，包含 TVBox 片名卡 JPEG。发布后 NAS `/health` 回报 0.2.11。[Verify](https://github.com/tardlk/CokeTV/actions/runs/48017247125) · [Docker amd64](https://github.com/tardlk/CokeTV/actions/runs/48017246875)
 
 - **TVBox 缺图片名卡（2026-12-08，随 0.2.12 发布）** 封面票据原图与备用图均失败时，宿主按需生成 320×400 的 JPEG。与网页共用片名拆分和配色，同一剧集各季沿用配色，年份与现有备注随片名排版。JPEG 使用有容量上限的内存缓存。TVBox 订阅接口回归验证图片解码、分季、HEAD 与网页像素占位，源端回退和订阅鉴权沿用原逻辑。Docker 运行镜像安装文泉驿微米黑，已使用同字体渲染样张。
 
