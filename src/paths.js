@@ -6,6 +6,11 @@ export const ENGINE_DIRS = {dr3: 'js_dr3'};
 export const EXTENSIONS = {dr3: '.js'};
 export const LEGACY_DIRS = Object.freeze({js: 'js', dr2: 'js_dr2', py: 'py', php: 'php', cat: 'catvod'});
 export const sourceAvailable = (state, instance) => !!instance?.enabled && !instance.migrationRequired && state.scripts.some(s => s.id === instance.scriptId && s.engine === 'dr3');
+export function watchHomeSourceId(state) {
+    const selected = state.instances.find(instance => instance.id === state.homeSourceId);
+    if (sourceAvailable(state, selected)) return selected.id;
+    return state.instances.find(instance => sourceAvailable(state, instance))?.id || '';
+}
 export function inside(root, relative) {
     if (typeof relative !== 'string' || !relative || path.isAbsolute(relative)) throw new Error('路径无效');
     const target = path.resolve(root, relative);

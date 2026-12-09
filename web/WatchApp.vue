@@ -11,10 +11,10 @@ import WatchPoster from './WatchPoster.vue';
 const WebPlayer = defineAsyncComponent(() => import('./WebPlayer.vue'));
 const props = defineProps({sources: Array, api: Function});
 const enabled = computed(() => props.sources.filter(item => item.enabled));
+const homeSourceId = computed(() => (enabled.value.find(item => item.home) || enabled.value[0])?.id || '');
 function readRoute() {
     const q = new URLSearchParams(location.search);
-    const saved = (() => { try { return localStorage.getItem('coketv-watch-source'); } catch { return ''; } })();
-    return {path: location.pathname, source: q.get('source') || saved || enabled.value[0]?.id || '', vod: q.get('vod') || '', category: q.get('category') || 'home', search: q.get('search') || '', nav: q.get('nav') || '', pg: Math.max(1, Number(q.get('pg')) || 1), line: Math.max(0, Number(q.get('line')) || 0), episode: Math.max(0, Number(q.get('episode')) || 0)};
+    return {path: location.pathname, source: q.get('source') || homeSourceId.value, vod: q.get('vod') || '', category: q.get('category') || 'home', search: q.get('search') || '', nav: q.get('nav') || '', pg: Math.max(1, Number(q.get('pg')) || 1), line: Math.max(0, Number(q.get('line')) || 0), episode: Math.max(0, Number(q.get('episode')) || 0)};
 }
 const route = ref(readRoute()), keyword = ref(route.value.search || route.value.nav);
 const searchPanel = ref(false), searchInput = ref(null);
@@ -75,10 +75,9 @@ function navigate(path, values = {}) {
     pushRoute(`${path}${query.size ? '?' + query : ''}`);
     route.value = readRoute();
 }
-function backToBrowse() { searchPanel.value = false; keyword.value = ''; navigate('/watch', {source: route.value.source}); }
+function backToBrowse(id = route.value.source) { searchPanel.value = false; keyword.value = ''; navigate('/watch', {source: id}); }
 function openSites() { searchPanel.value = false; sourceQuery.value = ''; sourceDialog.value = true; }
 function selectSource(id) {
-    try { localStorage.setItem('coketv-watch-source', id); } catch {}
     sourceDialog.value = false; filters.value = {}; keyword.value = '';
     navigate('/watch', {source: id});
 }
@@ -211,6 +210,9 @@ async function resolvePlay(autoplay = false) {
 }
 async function copyLink() { try { await navigator.clipboard.writeText(location.href); toast.success('播放页面链接已复制'); } catch { toast.error('复制失败，请复制浏览器地址'); } }
 function popstate() { route.value = readRoute(); keyword.value = route.value.search || route.value.nav; }
+watch(homeSourceId, () => {
+    if (!new URLSearchParams(location.search).get('source')) route.value = readRoute();
+});
 // 用原始值拼键做比较：数组 getter 每次返回新数组，Vue 按 Object.is 比较，
 // 会让「整体替换 route」总是触发 loadData，从而在切集/换线路时重载详情、
 // 卸载播放器并丢失自动播放。拆成两条互不干扰的路径后，只有真正换片才重新加载。
@@ -228,12 +230,12 @@ onBeforeUnmount(() => { ++dataVersion; ++playVersion; window.removeEventListener
 <template>
   <div class="watch-app watch-theme dark">
     <header class="watch-header"><div class="watch-header-inner">
-      <a href="/watch" class="watch-brand" @click.prevent="backToBrowse">CokeTV</a>
+      <a href="/watch" class="watch-brand" @click.prevent="backToBrowse('')">CokeTV</a>
       <Popover v-model:open="searchPanel"><PopoverAnchor as-child>
         <form class="watch-search" role="search" @submit.prevent="search"><InputGroup>
           <InputGroupInput ref="searchInput" v-model="keyword" aria-label="搜索影片" :placeholder="source?.navigation?'搜索全部源':source && !canSearch?'此源不支持搜索':'搜索影片'" :readonly="source && !canSearch" :aria-expanded="searchPanel" aria-haspopup="dialog" maxlength="200" @focus="searchPanel=true" @click="searchPanel=true" @keydown.esc="searchPanel=false" />
           <InputGroupAddon><InputGroupButton type="button" size="icon-xs" aria-label="提交搜索" title="搜索" @click="search"><Search /></InputGroupButton></InputGroupAddon>
-          <InputGroupAddon align="inline-end"><InputGroupButton v-if="keyword" type="button" size="icon-xs" aria-label="清除搜索" @click="backToBrowse"><X /></InputGroupButton><InputGroupButton type="submit" variant="secondary">{{searching?'搜索中…':'搜索'}}</InputGroupButton></InputGroupAddon>
+          <InputGroupAddon align="inline-end"><InputGroupButton v-if="keyword" type="button" size="icon-xs" aria-label="清除搜索" @click="backToBrowse()"><X /></InputGroupButton><InputGroupButton type="submit" variant="secondary">{{searching?'搜索中…':'搜索'}}</InputGroupButton></InputGroupAddon>
         </InputGroup></form>
       </PopoverAnchor><PopoverContent class="watch-theme dark watch-search-panel" align="start" :side-offset="8" aria-label="影片搜索" @open-auto-focus.prevent @close-auto-focus.prevent @interact-outside="keepSearchFocus">
         <div class="watch-search-context"><span>{{source?.navigation?'在全部源中搜索':source?.searchable?'在 '+source.name+' 中搜索':source?'此源不支持搜索':'请选择影视源'}}</span><Button variant="ghost" size="sm" @click="openSites">切换源</Button></div>
@@ -257,7 +259,7 @@ onBeforeUnmount(() => { ++dataVersion; ++playVersion; window.removeEventListener
           <div class="watch-detail-heading">
             <h1>{{detail.vod_name}}</h1>
             <div class="watch-detail-actions">
-              <Button variant="ghost" size="icon-sm" aria-label="返回影视站" title="返回影视站" @click="backToBrowse"><ArrowLeft /></Button>
+              <Button variant="ghost" size="icon-sm" aria-label="返回影视站" title="返回影视站" @click="backToBrowse()"><ArrowLeft /></Button>
               <Button variant="ghost" size="icon-sm" aria-label="复制播放页面链接" @click="copyLink"><Copy /></Button>
             </div>
           </div>
@@ -273,7 +275,7 @@ onBeforeUnmount(() => { ++dataVersion; ++playVersion; window.removeEventListener
         <Skeleton v-else-if="loading" class="watch-player-skeleton" />
       </template>
       <template v-else>
-        <div v-if="route.nav" class="watch-browse-toolbar watch-nav-toolbar"><div class="watch-nav-title"><h2>全源搜索 “{{route.nav}}”</h2><span v-if="!loading && !error">{{navCount}} 条 · {{navGroups.length}} 个源</span></div><Button variant="outline" size="sm" @click="backToBrowse">返回导航源</Button></div>
+        <div v-if="route.nav" class="watch-browse-toolbar watch-nav-toolbar"><div class="watch-nav-title"><h2>全源搜索 “{{route.nav}}”</h2><span v-if="!loading && !error">{{navCount}} 条 · {{navGroups.length}} 个源</span></div><Button variant="outline" size="sm" @click="backToBrowse()">返回导航源</Button></div>
         <div v-else class="watch-browse-toolbar">
           <Tabs :model-value="route.search?'search':route.category" @update:model-value="selectCategory">
             <TabsList class="watch-category-tabs">
@@ -283,8 +285,8 @@ onBeforeUnmount(() => { ++dataVersion; ++playVersion; window.removeEventListener
           </Tabs>
         </div>
         <div v-if="activeFilters.length && !route.search && !route.nav" class="watch-filters"><Field v-for="group in activeFilters" :key="group.key"><FieldLabel :for="'watch-filter-'+group.key">{{group.name}}</FieldLabel><NativeSelect :id="'watch-filter-'+group.key" v-model="filters[group.key]" @update:model-value="loadData"><option value="">全部</option><option v-for="item in group.value||[]" :key="item.v" :value="item.v">{{item.n}}</option></NativeSelect></Field></div>
-        <p v-if="route.search" class="watch-search-status" role="status">{{loading?'正在 '+source?.name+' 搜索“'+route.search+'”…':'“'+route.search+'” · '+source?.name+' · 第 '+route.pg+' 页'}}<Button variant="ghost" size="sm" @click="backToBrowse">返回首页</Button></p>
-        <p v-if="route.nav" class="watch-search-status" role="status">{{loading?'正在搜索全部可用源…':'全源搜索 “'+route.nav+'”'}}<Button variant="ghost" size="sm" @click="backToBrowse">返回导航源</Button></p>
+        <p v-if="route.search" class="watch-search-status" role="status">{{loading?'正在 '+source?.name+' 搜索“'+route.search+'”…':'“'+route.search+'” · '+source?.name+' · 第 '+route.pg+' 页'}}<Button variant="ghost" size="sm" @click="backToBrowse()">返回首页</Button></p>
+        <p v-if="route.nav" class="watch-search-status" role="status">{{loading?'正在搜索全部可用源…':'全源搜索 “'+route.nav+'”'}}<Button variant="ghost" size="sm" @click="backToBrowse()">返回导航源</Button></p>
         <p v-if="browseNotice && !loading && !error && (videos.length || route.search)" class="watch-search-status" role="status">{{browseNotice}}</p>
         <div v-if="loading" class="watch-video-grid"><div v-for="n in 12" :key="n"><Skeleton class="watch-poster" /><Skeleton class="h-5 mt-3 w-3/4" /></div></div>
         <template v-else-if="route.nav">

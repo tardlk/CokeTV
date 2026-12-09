@@ -59,7 +59,7 @@ test('公开选源列表不暴露参数、ENV、脚本或订阅凭据，停用�
         assert.equal(response.statusCode, 200);
         const [{homeRevision, ...publicSource}] = response.json();
         assert.match(homeRevision, /^[a-f0-9]{16}-\d+$/);
-        assert.deepEqual([publicSource], [{id: source, name: '网页样本', enabled: true, searchable: true, filterable: false, navigation: false, script: {engine: 'dr3'}}]);
+        assert.deepEqual([publicSource], [{id: source, name: '网页样本', enabled: true, searchable: true, filterable: false, navigation: false, home: true, script: {engine: 'dr3'}}]);
         assert.equal((await app.inject(`/watch/sources/${other}`)).statusCode, 403);
         assert.equal((await app.inject({method: 'POST', url: `/watch/sources/${other}/play`, payload: {play: `${upstreamUrl}/video.mp4`}})).statusCode, 403);
         for (const url of ['/admin/state', `/admin/scripts/${source}`, `/admin/instances/${source}/environment`, '/admin/export', '/admin/logs']) assert.equal((await app.inject(url)).statusCode, 401);
@@ -67,6 +67,40 @@ test('公开选源列表不暴露参数、ENV、脚本或订阅凭据，停用�
         assert.equal((await app.inject(`/api/${source}`)).statusCode, 403);
         assert.equal((await app.inject('/config')).statusCode, 403);
     } finally { Object.assign(entry, previous); }
+});
+test('网页首页源全局单选，配置持久化且停用后回退', async () => {
+    const setHome = (id, authenticated = true) => app.inject({
+        method: 'PUT', url: `/admin/instances/${id}/home`,
+        headers: authenticated ? {authorization} : {},
+    });
+    const publicHomes = async () => (await app.inject('/watch/sources')).json().filter(item => item.home).map(item => item.id);
+    const adminHome = async () => (await app.inject({url: '/admin/state', headers: {authorization}})).json().homeSourceId;
+    const batch = enabled => app.inject({method: 'POST', url: '/admin/instances/batch', headers: {authorization}, payload: {ids: [other], enabled}});
+    try {
+        assert.deepEqual(await publicHomes(), [source]);
+        assert.equal(await adminHome(), source);
+        assert.equal((await setHome(other, false)).statusCode, 401);
+        assert.equal((await setHome('missing')).statusCode, 404);
+
+        const selected = await setHome(other);
+        assert.equal(selected.statusCode, 200, selected.body);
+        assert.deepEqual(selected.json(), {homeSourceId: other});
+        assert.deepEqual(await publicHomes(), [other]);
+        assert.equal(await adminHome(), other);
+        assert.equal(JSON.parse(await fs.readFile(app.store.stateFile, 'utf8')).homeSourceId, other);
+
+        assert.equal((await batch(false)).statusCode, 200);
+        assert.equal((await setHome(other)).statusCode, 409);
+        assert.deepEqual(await publicHomes(), [source]);
+        assert.equal(await adminHome(), source);
+        assert.equal((await batch(true)).statusCode, 200);
+        assert.deepEqual(await publicHomes(), [source]);
+    } finally {
+        await app.store.mutate(state => {
+            delete state.homeSourceId;
+            state.instances.find(item => item.id === other).enabled = true;
+        });
+    }
 });
 test('全新部署未创建管理密码也能匿名浏览源，首次设置仅在管理入口', async () => {
     const freshDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'coketv-public-first-'));

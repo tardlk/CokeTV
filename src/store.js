@@ -1,7 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import {randomBytes, createHash} from 'crypto';
-import {ROOT, ENGINE_DIRS, EXTENSIONS, LEGACY_DIRS, inside, validFilename} from './paths.js';
+import {ROOT, ENGINE_DIRS, EXTENSIONS, LEGACY_DIRS, inside, sourceAvailable, validFilename} from './paths.js';
 import {sourceCapabilities} from './source-capabilities.js';
 
 export const token = () => randomBytes(24).toString('base64url');
@@ -114,7 +114,15 @@ export class Store {
     async mutate(fn, {rollback} = {}) {
         const job = this.tail.then(async () => {
             const before = structuredClone(this.state);
-            try { const value = await fn(this.state); await this.persist(); return value; }
+            try {
+                const value = await fn(this.state);
+                if (this.state.homeSourceId !== undefined) {
+                    const selected = this.state.instances.find(instance => instance.id === this.state.homeSourceId);
+                    if (!sourceAvailable(this.state, selected)) delete this.state.homeSourceId;
+                }
+                await this.persist();
+                return value;
+            }
             catch (error) { this.state = before; if (rollback) await rollback(); throw error; }
         });
         this.tail = job.catch(() => {});

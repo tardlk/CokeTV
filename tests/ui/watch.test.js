@@ -28,6 +28,22 @@ async function start(path, mockSources = sources, mockApi = api) {
 }
 function button(text) { return wrapper.findAll('button').find(item => item.text().trim() === text); }
 describe('网页观影流程', () => {
+    it('首页取后台指定的源，显式源链接仍可打开', async () => {
+        const configuredSources = [...sources, {...sources[0], id: 'b', name: '首页源', home: true}];
+        localStorage.setItem('coketv-watch-source', 'a');
+        await start('/', configuredSources);
+        expect(api.mock.calls[0][0]).toBe('/watch/sources/b');
+
+        history.pushState({}, '', '/watch?source=a');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await flushPromises();
+        expect(api.mock.calls.at(-1)[0]).toBe('/watch/sources/a');
+
+        await wrapper.get('.watch-brand').trigger('click');
+        await flushPromises();
+        expect(location.pathname + location.search).toBe('/watch');
+        expect(wrapper.vm.source?.id).toBe('b');
+    });
     it('分类、分页和返回首页复用已有首页', async () => {
         api.mockImplementation(async url => url.includes('ac=list')
             ? {list: [{vod_id: 'category', vod_name: '分类影片'}], pagecount: 2}

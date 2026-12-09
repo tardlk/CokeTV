@@ -132,6 +132,13 @@ export default {
         function toggle(id) { selected.value = selected.value.includes(id) ? selected.value.filter(s => s !== id) : [...selected.value, id]; }
         function selectVisible() { const all = visible.value.every(s => selected.value.includes(s.id)); for (const source of visible.value) if (all ? selected.value.includes(source.id) : !selected.value.includes(source.id)) toggle(source.id); }
         async function switchSource(source) { await api(`/admin/instances/${source.id}`, {...source, enabled: !source.enabled}, 'PUT'); await load(); }
+        function setHomeSource(id) {
+            if (id === state.value.homeSourceId) return;
+            return action(async () => {
+                const {homeSourceId} = await api(`/admin/instances/${id}/home`, undefined, 'PUT');
+                state.value.homeSourceId = homeSourceId;
+            }, '已设为首页源');
+        }
         async function batch(enabled) { await api('/admin/instances/batch', {ids: selected.value.filter(id=>sources.value.some(source=>source.id===id)), enabled}); selected.value = []; await load(); }
         function removeSelected() {
             const ids = [...new Set(scriptRows.value.filter(source=>selected.value.includes(source.id)).map(source=>source.scriptId))];
@@ -208,7 +215,7 @@ export default {
         onMounted(async () => { window.addEventListener('popstate', syncWatch); await syncWatch(); });
         onBeforeUnmount(() => window.removeEventListener('popstate', syncWatch));
         return {workspace,removeSelected,publicSources,watchLoading,watchError,watchApi,loadWatch,watching,openWatch,requiresSetup,accessLoading,newPassword,confirmPassword,createPassword,requestFile,renameSource,saveName,pageSize,openLinks,modalTitle, workspaceSource, closeWorkspace, api, state, page, query, engine, selected, currentPage, totalPages, visible, filtered, sources, scriptRows, enabledCount, auth, login, loginError, busy, modal, form, confirming,
-            action, signIn, toggle, selectVisible, switchSource, batch, editScript, newScript, saveScript, upload, removeSource, openSubscription, saveSubscription, subscriptionBase, subscriptionUrl, catSubscriptionUrl, copy, preview, deleteSub, resetToken, logout, acceptConfirm, load, download, appVersion};
+            action, signIn, toggle, selectVisible, switchSource, setHomeSource, batch, editScript, newScript, saveScript, upload, removeSource, openSubscription, saveSubscription, subscriptionBase, subscriptionUrl, catSubscriptionUrl, copy, preview, deleteSub, resetToken, logout, acceptConfirm, load, download, appVersion};
     }
 };
 </script>
@@ -241,15 +248,19 @@ export default {
           </div>
           <div v-if="selected.length" class="selection-tools"><span>已选择 {{selected.length}} 个源</span><Button variant="outline" size="sm" :disabled="busy||!selected.some(id=>sources.some(source=>source.id===id))" @click="action(()=>batch(true),'已启用')">启用</Button><Button variant="outline" size="sm" :disabled="busy||!selected.some(id=>sources.some(source=>source.id===id))" @click="action(()=>batch(false),'已停用')">停用</Button><Button variant="destructive" size="sm" :disabled="busy" @click="removeSelected"><Icon name="trash" data-icon="inline-start" />删除</Button><Button variant="ghost" size="sm" :disabled="busy" @click="selected=[]">取消选择</Button></div>
           <div class="source-table"><Table><TableHeader><TableRow>
-            <TableHead class="select-column"><Checkbox :model-value="visible.length>0&&visible.every(s=>selected.includes(s.id))" aria-label="选择当前页" @update:model-value="selectVisible" /></TableHead><TableHead class="name-column">名称</TableHead><TableHead class="state-column">状态</TableHead><TableHead class="capability-column">搜索</TableHead><TableHead class="capability-column">筛选</TableHead><TableHead class="action-column">操作</TableHead>
+            <TableHead class="select-column"><Checkbox :model-value="visible.length>0&&visible.every(s=>selected.includes(s.id))" aria-label="选择当前页" @update:model-value="selectVisible" /></TableHead><TableHead class="name-column">名称</TableHead><TableHead class="state-column">状态</TableHead><TableHead class="capability-column">首页</TableHead><TableHead class="capability-column">搜索</TableHead><TableHead class="capability-column">筛选</TableHead><TableHead class="action-column">操作</TableHead>
           </TableRow></TableHeader><TableBody><TableRow v-for="source in visible" :key="source.id" :data-state="selected.includes(source.id)?'selected':undefined">
             <TableCell><Checkbox :model-value="selected.includes(source.id)" :aria-label="'选择'+source.name" @update:model-value="toggle(source.id)" /></TableCell>
             <TableCell><div class="source-name"><span v-if="source.orphan">{{source.name}}</span><button v-else class="source-title-button" :title="'单击重命名 · '+source.script?.file" @click="renameSource(source)">{{source.name}}</button></div></TableCell>
             <TableCell><div class="flex items-center gap-2"><Switch :model-value="source.enabled" :aria-label="(source.enabled?'停用':'启用')+source.name" :disabled="busy||source.orphan||source.migrationRequired||source.script?.engine!=='dr3'" @update:model-value="action(()=>switchSource(source))" /><Badge v-if="source.orphan" variant="secondary">未使用</Badge><Badge v-else-if="source.migrationRequired||source.script?.engine!=='dr3'" variant="secondary">待迁移</Badge><Badge v-else-if="source.navigation" variant="outline">导航</Badge></div></TableCell>
+            <TableCell><input type="radio" name="watch-home-source" class="home-source-radio"
+              :aria-label="'将'+source.name+'设为首页源'" :checked="source.id===state.homeSourceId"
+              :aria-disabled="busy" :disabled="!source.enabled||source.migrationRequired||source.script?.engine!=='dr3'"
+              @click.prevent="setHomeSource(source.id)" /></TableCell>
             <TableCell><span class="text-xs text-muted-foreground" title="由脚本声明">{{source.orphan||source.migrationRequired?'—':source.searchable?'支持':'—'}}</span></TableCell>
             <TableCell><span class="text-xs text-muted-foreground" title="由脚本声明">{{source.orphan||source.migrationRequired?'—':source.filterable?'支持':'—'}}</span></TableCell>
             <TableCell><div class="row-actions"><Button variant="ghost" size="icon-sm" aria-label="编辑" title="编辑脚本" :disabled="source.orphan" @click="action(()=>editScript(source))"><Icon name="code" :size="16" /></Button><Button variant="ghost" size="icon-sm" aria-label="删除脚本" title="删除脚本" @click="removeSource(source)"><Icon name="trash" :size="16" /></Button></div></TableCell>
-          </TableRow><TableRow v-if="!visible.length"><TableCell colspan="6"><Empty><EmptyHeader><EmptyMedia variant="icon"><Icon name="search" /></EmptyMedia><EmptyTitle>没有匹配的源</EmptyTitle><EmptyDescription>调整筛选条件，或导入一个脚本。</EmptyDescription></EmptyHeader></Empty></TableCell></TableRow></TableBody></Table></div>
+          </TableRow><TableRow v-if="!visible.length"><TableCell colspan="7"><Empty><EmptyHeader><EmptyMedia variant="icon"><Icon name="search" /></EmptyMedia><EmptyTitle>没有匹配的源</EmptyTitle><EmptyDescription>调整筛选条件，或导入一个脚本。</EmptyDescription></EmptyHeader></Empty></TableCell></TableRow></TableBody></Table></div>
           <footer class="table-foot"><span>共 {{filtered.length}} 条<span class="source-totals"> · {{state.scripts.length}} 个脚本 · {{enabledCount}} 个启用</span></span><div class="pagination"><NativeSelect v-model.number="pageSize" aria-label="每页条数" @update:model-value="currentPage=1"><option :value="20">20 条/页</option><option :value="50">50 条/页</option><option :value="100">100 条/页</option></NativeSelect><Button variant="ghost" size="icon-sm" aria-label="上一页" :disabled="currentPage<=1" @click="currentPage--"><Icon name="left" /></Button><Button v-for="n in totalPages" :key="n" v-show="Math.abs(n-currentPage)<3||n===1||n===totalPages" :variant="n===currentPage?'default':'ghost'" size="icon-sm" :aria-label="'第'+n+'页'" @click="currentPage=n">{{n}}</Button><Button variant="ghost" size="icon-sm" aria-label="下一页" :disabled="currentPage>=totalPages" @click="currentPage++"><Icon name="right" /></Button></div></footer>
         </template>
         <template v-else-if="page==='subscriptions'">

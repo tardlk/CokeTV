@@ -33,7 +33,13 @@ beforeEach(()=>{
             state.scripts=state.scripts.filter(script=>!ids.includes(script.id));state.instances=state.instances.filter(item=>!ids.includes(item.scriptId));
             for(const sub of state.subscriptions)sub.instances=sub.instances.filter(id=>!removed.includes(id));
         }
-        if(url.startsWith('/admin/instances/')&&options.method==='PUT')Object.assign(state.instances.find(s=>s.id===url.split('/').at(-1)),payload);
+        if(url.startsWith('/admin/instances/')&&options.method==='PUT'){
+            if(url.endsWith('/home')){
+                state.homeSourceId=url.split('/').at(-2);
+                return {ok:true,status:200,json:async()=>({homeSourceId:state.homeSourceId})};
+            }
+            Object.assign(state.instances.find(s=>s.id===url.split('/').at(-1)),payload);
+        }
         if(url==='/admin/subscriptions'&&options.method==='POST')state.subscriptions.push({id:'s',...payload,token:payload.token||'test'});
         if(url.startsWith('/admin/subscriptions/')&&options.method==='PUT')Object.assign(state.subscriptions.find(s=>s.id===url.split('/').at(-1)),payload);
         if(url==='/admin/scripts/create'&&options.method==='POST'){
@@ -47,6 +53,19 @@ beforeEach(()=>{
 afterEach(()=>{wrapper?.unmount();document.body.innerHTML='';sessionStorage.clear();history.replaceState({},'','/');vi.unstubAllGlobals();});
 
 describe('shadcn 控制台绑定',()=>{
+    it('首页列切换唯一默认源，停用源无法选择',async()=>{
+        state.homeSourceId='a';
+        state.instances.push({...state.instances[0],id:'c',name:'源C'});
+        await start();
+        expect(wrapper.findAll('th').map(item=>item.text())).toContain('首页');
+        const radios=wrapper.findAll('input[type="radio"][name="watch-home-source"]');
+        expect(radios.map(item=>item.element.checked)).toEqual([true,false,false]);
+        expect(radios[1].element.disabled).toBe(true);
+        radios[2].element.click();
+        await flushPromises();
+        expect(radios.map(item=>item.element.checked)).toEqual([false,false,true]);
+        expect(requests).toContainEqual({url:'/admin/instances/c/home',method:'PUT',payload:null});
+    });
     it('无独立Emby侧栏，订阅链接提供TVBox/猫影视/Emby并使用浏览器当前地址',async()=>{
         state.subscriptions=[{id:'sub',name:'客厅',token:'Sub-token',enabled:true,instances:['a']}];vi.stubGlobal('location',new URL('https://coketv.example.test/admin'));
         await start();expect(button('Emby服务')).toBeUndefined();await button('订阅管理').trigger('click');await wrapper.find('[aria-label="订阅链接"]').trigger('click');await flushPromises();
@@ -188,7 +207,7 @@ describe('shadcn 控制台绑定',()=>{
     });
     it('名称单击只重命名，保留最新参数、标签与能力',async()=>{
         await start();
-        expect(wrapper.findAll('th').map(item=>item.text())).toEqual(['','名称','状态','搜索','筛选','操作']);
+        expect(wrapper.findAll('th').map(item=>item.text())).toEqual(['','名称','状态','首页','搜索','筛选','操作']);
         expect(wrapper.find('[aria-label="迁移状态筛选"]').exists()).toBe(false);
         expect(wrapper.find('[aria-label="配置源"]').exists()).toBe(false);
         await button('源B').trigger('click');await flushPromises();
@@ -228,10 +247,10 @@ describe('shadcn 控制台绑定',()=>{
     it('搜索和筛选由脚本声明，只读展示能力',async()=>{
         await start();
         const row=wrapper.findAll('tbody tr')[1];
-        expect(row.findAll('td')[3].text()).toBe('支持');
-        expect(row.findAll('td')[4].text()).toBe('—');
-        expect(row.findAll('td')[3].find('button').exists()).toBe(false);
+        expect(row.findAll('td')[4].text()).toBe('支持');
+        expect(row.findAll('td')[5].text()).toBe('—');
         expect(row.findAll('td')[4].find('button').exists()).toBe(false);
+        expect(row.findAll('td')[5].find('button').exists()).toBe(false);
     });
     it('手机导航切换页面后自动收起侧栏',async()=>{
         window.matchMedia=vi.fn(()=>({matches:true,addEventListener:vi.fn(),removeEventListener:vi.fn(),addListener:vi.fn(),removeListener:vi.fn()}));

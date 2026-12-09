@@ -13,7 +13,7 @@ import {randomBytes} from 'crypto';
 import dotenv from 'dotenv';
 import {Store, token} from './store.js';
 import {Runner} from './runner.js';
-import {ROOT, ENGINE_DIRS, EXTENSIONS, sourceAvailable, inside, validFilename} from './paths.js';
+import {ROOT, ENGINE_DIRS, EXTENSIONS, sourceAvailable, watchHomeSourceId, inside, validFilename} from './paths.js';
 import {createAuth} from './auth.js';
 import {buildSubscription, authorizedSubscription, uniqueSubscriptionByToken} from './subscriptions.js';
 import {buildContext} from './context.js';
@@ -331,17 +331,25 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
     });
     app.get('/health', async () => ({ok: true, version: VERSION}));
     app.get('/admin/health', async () => ({ok: true, version: VERSION, memory: process.memoryUsage(), runtime: runner.status(), backups: await backups.status()}));
-    app.get('/admin/state', async () => { await store.refreshEnvironment(); return {...store.state, runtime: runner.status()}; });
+    app.get('/admin/state', async () => {
+        await store.refreshEnvironment();
+        return {...store.state, homeSourceId: watchHomeSourceId(store.state), runtime: runner.status()};
+    });
     const hotBanner = createHotBanner({request: bannerRequest, onError: () => runner.log({level: 'warn', source: 'homepage', message: '热播轮播暂时不可用，保留有效缓存'})});
     app.get('/watch/banner', async (_request, reply) => {
         const {banner, remainingMs} = await hotBanner.get();
         reply.header('Cache-Control', `public, max-age=${Math.floor(remainingMs / 1000)}`);
         return {banner};
     });
-    app.get('/watch/sources', async () => store.state.instances.filter(instance => sourceAvailable(store.state, instance)).flatMap(instance => {
-        const script = store.state.scripts.find(item => item.id === instance.scriptId);
-        return script ? [{id: instance.id, name: instance.name, enabled: true, searchable: instance.searchable, filterable: instance.filterable, navigation: !!instance.navigation, homeRevision: executor.revision(), script: {engine: script.engine}}] : [];
-    }));
+    app.get('/watch/sources', async () => {
+        const homeSourceId = watchHomeSourceId(store.state);
+        return store.state.instances.filter(instance => sourceAvailable(store.state, instance)).map(instance => ({
+            id: instance.id, name: instance.name, enabled: true, searchable: instance.searchable,
+            filterable: instance.filterable, navigation: !!instance.navigation,
+            ...(instance.id === homeSourceId ? {home: true} : {}),
+            homeRevision: executor.revision(), script: {engine: 'dr3'},
+        }));
+    });
     // Aggregate search for navigation-style sources (e.g. a hot-list source that
     // links each item to the other enabled search sources). Only searchable,
     // non-navigation sources are queried; failures and timeouts are partial.
@@ -588,6 +596,13 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
         });
         runner.reset('站点参数已更新'); return result;
     });
+    app.put('/admin/instances/:id/home', async request => store.mutate(state => {
+        const instance = state.instances.find(item => item.id === request.params.id);
+        if (!instance) throw fail('站点不存在', 404);
+        if (!sourceAvailable(state, instance)) throw fail('请先启用此站点', 409);
+        state.homeSourceId = instance.id;
+        return {homeSourceId: instance.id};
+    }));
     app.post('/admin/instances/batch', async request => {
         const {ids, enabled} = request.body || {};
         if (!Array.isArray(ids) || typeof enabled !== 'boolean') throw fail('批量参数无效');
@@ -667,7 +682,7 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
     app.get('/admin/export', async (_, reply) => {
         await store.refreshEnvironment();
         const environments = Object.fromEntries(await Promise.all(store.state.instances.map(async instance => [instance.id, await store.readSourceEnvironment(instance.id)])));
-        return reply.header('Content-Disposition', 'attachment; filename="coketv-config.json"').send({...store.state, environments});
+        return reply.header('Content-Disposition', 'attachment; filename="coketv-config.json"').send({...store.state, homeSourceId: store.state.homeSourceId ?? '', environments});
     });
     app.post('/admin/import', async request => {
         const value = request.body;
@@ -689,6 +704,7 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
         await snapshotBeforeChange('导入配置');
         await store.mutate(async state => {
             state.instances = value.instances.map(instance => { const old = state.instances.find(i => i.id === instance.id); const script = state.scripts.find(s => s.id === instance.scriptId); return script.engine === 'dr3' ? {...instance, migrationRequired: false} : {...instance, enabled: false, migrationRequired: true, preMigrationEnabled: old?.preMigrationEnabled ?? instance.enabled}; }); state.subscriptions = value.subscriptions;
+            if (typeof value.homeSourceId === 'string') state.homeSourceId = value.homeSourceId;
             for (const [id, variables] of Object.entries(value.environments || {})) {
                 const file = store.sourceEnvPath(id);
                 await store.atomic(file, JSON.stringify(variables, null, 2), {mode: 0o600}); await fs.chmod(file, 0o600);
