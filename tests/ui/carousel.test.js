@@ -81,7 +81,8 @@ describe('首页轮播交互', () => {
         const api = vi.fn(async url => url === '/watch/banner' ? {banner: items} : url.startsWith('/watch/search') ? {groups: []} : {class: [{type_id: 'movie', type_name: '电影'}], list: []});
         wrapper = mount(WatchApp, {props: {sources: [{id: 'a', name: '源A', enabled: true, searchable: false}], api}, global: {plugins: [{install: registerUI}]}, attachTo: document.body});
         await flushPromises(); await wrapper.find('.watch-carousel-card').trigger('click'); await flushPromises();
-        expect(new URLSearchParams(location.search).get('nav')).toBe('热播甲'); expect(api).toHaveBeenLastCalledWith('/watch/search?wd=%E7%83%AD%E6%92%AD%E7%94%B2&pg=1');
+        expect(new URLSearchParams(location.search).get('nav')).toBe('热播甲');
+        expect(api.mock.lastCall[0]).toBe('/watch/search?wd=%E7%83%AD%E6%92%AD%E7%94%B2&pg=1');
         expect(wrapper.find('.watch-carousel').exists()).toBe(false);
         await wrapper.find('.watch-brand').trigger('click'); await flushPromises();
         expect(wrapper.find('.watch-carousel').exists()).toBe(true); expect(api.mock.calls.filter(([url]) => url === '/watch/banner')).toHaveLength(1);

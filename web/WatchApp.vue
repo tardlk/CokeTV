@@ -68,7 +68,7 @@ const searchSuggestions = computed(() => [...new Set((home.value.list || []).map
 const searching = computed(() => loading.value && !!(route.value.search || route.value.nav));
 const navCount = computed(() => navGroups.value.reduce((total, group) => total + (group.results?.length || 0), 0));
 const navVisibleGroups = computed(() => navGroups.value.filter(group => group.results?.length || group.error));
-let dataVersion = 0, playVersion = 0;
+let dataVersion = 0, playVersion = 0, navRequest;
 function navigate(path, values = {}) {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(values)) if (value !== undefined && value !== null && value !== '') query.set(key, String(value));
@@ -151,6 +151,7 @@ async function loadHome(id) {
 }
 async function loadData() {
     const version = ++dataVersion; ++playVersion;
+    navRequest?.abort(); navRequest = null;
     media.value = null; detail.value = null; playError.value = ''; parsers.value = []; needsParse.value = false; parser.value = 'auto';
     error.value = ''; browseNotice.value = ''; loading.value = true; expanded.value = false;
     if (!source.value) { loading.value = false; error.value = enabled.value.length ? '此源不存在或已停用，请选择其他源。' : '没有已启用的源，请先在源管理中启用。'; return; }
@@ -158,7 +159,16 @@ async function loadData() {
     try {
         if (nav) {
             navGroups.value = []; navTruncated.value = false; videos.value = [];
-            const data = await props.api(`/watch/search?${new URLSearchParams({wd: nav, pg: '1'})}`);
+            navRequest = new AbortController();
+            const received = new Map();
+            const data = await props.api(`/watch/search?${new URLSearchParams({wd: nav, pg: '1'})}`, undefined, {
+                signal: navRequest.signal,
+                onGroup(group, index) {
+                    if (version !== dataVersion) return;
+                    received.set(index, group);
+                    navGroups.value = [...received.keys()].sort((a, b) => a - b).map(key => received.get(key));
+                },
+            });
             if (version !== dataVersion) return;
             navGroups.value = Array.isArray(data.groups) ? data.groups : [];
             navTruncated.value = !!data.truncated;
@@ -192,7 +202,7 @@ async function loadData() {
         }
         if (!nav) { navGroups.value = []; navTruncated.value = false; }
     } catch (failure) { if (version === dataVersion) error.value = failure.message; }
-    finally { if (version === dataVersion) loading.value = false; }
+    finally { if (version === dataVersion) { loading.value = false; navRequest = null; } }
 }
 async function resolvePlay(autoplay = false) {
     const episode = currentEpisode.value, line = currentLine.value;
@@ -225,7 +235,7 @@ watch(() => props.sources, (next, previous) => {
 }, {deep: true});
 onMounted(() => { window.addEventListener('popstate', popstate); loadData(); if (showBanner.value) loadBanner(); });
 watch(() => [showBanner.value, source.value?.id], ([visible]) => { if (visible && !bannerLoaded) loadBanner(); });
-onBeforeUnmount(() => { ++dataVersion; ++playVersion; window.removeEventListener('popstate', popstate); });
+onBeforeUnmount(() => { ++dataVersion; ++playVersion; navRequest?.abort(); window.removeEventListener('popstate', popstate); });
 </script>
 <template>
   <div class="watch-app watch-theme dark">
@@ -286,9 +296,9 @@ onBeforeUnmount(() => { ++dataVersion; ++playVersion; window.removeEventListener
         </div>
         <div v-if="activeFilters.length && !route.search && !route.nav" class="watch-filters"><Field v-for="group in activeFilters" :key="group.key"><FieldLabel :for="'watch-filter-'+group.key">{{group.name}}</FieldLabel><NativeSelect :id="'watch-filter-'+group.key" v-model="filters[group.key]" @update:model-value="loadData"><option value="">全部</option><option v-for="item in group.value||[]" :key="item.v" :value="item.v">{{item.n}}</option></NativeSelect></Field></div>
         <p v-if="route.search" class="watch-search-status" role="status">{{loading?'正在 '+source?.name+' 搜索“'+route.search+'”…':'“'+route.search+'” · '+source?.name+' · 第 '+route.pg+' 页'}}<Button variant="ghost" size="sm" @click="backToBrowse()">返回首页</Button></p>
-        <p v-if="route.nav" class="watch-search-status" role="status">{{loading?'正在搜索全部可用源…':'全源搜索 “'+route.nav+'”'}}<Button variant="ghost" size="sm" @click="backToBrowse()">返回导航源</Button></p>
+        <p v-if="route.nav" class="watch-search-status" role="status">{{loading ? (navGroups.length ? '已返回 '+navGroups.length+' 个源，正在搜索其余源…' : '正在搜索全部可用源…') : '全源搜索 “'+route.nav+'”'}}<Button variant="ghost" size="sm" @click="backToBrowse()">返回导航源</Button></p>
         <p v-if="browseNotice && !loading && !error && (videos.length || route.search)" class="watch-search-status" role="status">{{browseNotice}}</p>
-        <div v-if="loading" class="watch-video-grid"><div v-for="n in 12" :key="n"><Skeleton class="watch-poster" /><Skeleton class="h-5 mt-3 w-3/4" /></div></div>
+        <div v-if="loading && (!route.nav || !navVisibleGroups.length)" class="watch-video-grid"><div v-for="n in 12" :key="n"><Skeleton class="watch-poster" /><Skeleton class="h-5 mt-3 w-3/4" /></div></div>
         <template v-else-if="route.nav">
           <section v-for="group in navVisibleGroups" :key="group.source.id" class="watch-nav-group">
             <div class="watch-nav-group-head"><h2>{{group.source.name}}</h2><span>{{group.error?'失败':group.results.length+' 条'}}</span></div>
@@ -296,7 +306,7 @@ onBeforeUnmount(() => { ++dataVersion; ++playVersion; window.removeEventListener
             <div v-else-if="group.results.length" class="watch-video-grid"><article v-for="(vod,index) in group.results" :key="group.source.id+String(vod.vod_id)+index" class="watch-video-card"><button @click="openNavResult(group,vod)"><WatchPoster :src="vod.vod_pic" :title="vod.vod_name" :year="vod.vod_year" :remark="vod.vod_remarks" /><h3>{{vod.vod_name}}</h3><p v-if="vod.vod_blurb">{{plainText(vod.vod_blurb)}}</p></button></article></div>
             <p v-else class="watch-nav-empty">没有匹配结果</p>
           </section>
-          <Empty v-if="!navVisibleGroups.length"><EmptyHeader><EmptyMedia variant="icon"><Search /></EmptyMedia><EmptyTitle>{{navGroups.length?'没有找到影片':'没有可搜索的源'}}</EmptyTitle><EmptyDescription>{{navGroups.length?'其他源没有返回匹配结果，可换一个片名或返回导航源。':'请先在管理后台启用可搜索的源，或切换导航源。'}}</EmptyDescription></EmptyHeader><EmptyContent><Button variant="outline" @click="sourceDialog=true">切换源</Button></EmptyContent></Empty>
+          <Empty v-if="!navVisibleGroups.length && !error"><EmptyHeader><EmptyMedia variant="icon"><Search /></EmptyMedia><EmptyTitle>{{navGroups.length?'没有找到影片':'没有可搜索的源'}}</EmptyTitle><EmptyDescription>{{navGroups.length?'其他源没有返回匹配结果，可换一个片名或返回导航源。':'请先在管理后台启用可搜索的源，或切换导航源。'}}</EmptyDescription></EmptyHeader><EmptyContent><Button variant="outline" @click="sourceDialog=true">切换源</Button></EmptyContent></Empty>
           <p v-if="navTruncated" class="watch-search-status">源数量超过单次上限，仅显示部分源。</p>
         </template>
         <div v-else-if="!error && videos.length" class="watch-video-grid"><article v-for="(vod,index) in videos" :key="String(vod.vod_id)+index" class="watch-video-card"><button @click="openVideo(vod)"><WatchPoster :src="vod.vod_pic" :title="vod.vod_name" :year="vod.vod_year" :remark="vod.vod_remarks" /><h3>{{vod.vod_name}}</h3><p v-if="vod.vod_blurb">{{plainText(vod.vod_blurb)}}</p></button></article></div>

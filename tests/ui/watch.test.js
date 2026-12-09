@@ -274,4 +274,25 @@ describe('网页观影流程', () => {
         expect(new URLSearchParams(location.search).get('source')).toBe('a');
         expect(new URLSearchParams(location.search).get('vod')).toBe('a-1');
     });
+
+    it('等待其余源时可打开先返回的影片并取消剩余搜索', async () => {
+        const navigationSources = [...sources, {id: 'nav', name: '导航热播', enabled: true, navigation: true}];
+        let searchSignal;
+        const navigationApi = vi.fn(async (url, _body, options) => {
+            if (url.startsWith('/watch/search?')) {
+                searchSignal = options.signal;
+                options.onGroup({source: sources[0], results: [{vod_id: 'one', vod_name: '先找到的影片'}]}, 0);
+                return new Promise((_, reject) => searchSignal.addEventListener('abort', () => reject(searchSignal.reason), {once: true}));
+            }
+            if (url.includes('ac=detail')) return {list: [detail]};
+            return {list: []};
+        });
+        await start('/watch?source=nav&nav=sample', navigationSources, navigationApi);
+        expect(wrapper.text()).toContain('正在搜索其余源');
+        await wrapper.get('.watch-nav-group .watch-video-card button').trigger('click');
+        await flushPromises();
+        expect(searchSignal.aborted).toBe(true);
+        expect(location.pathname).toBe('/watch/play');
+        expect(wrapper.text()).not.toContain('加载失败');
+    });
 });

@@ -59,11 +59,40 @@ export default {
         const confirming = ref(null), importFile = ref(null);
         const notify=(message,error=false)=>error?toast.error(message):toast.success(message);
         async function watchApi(url, body, options = {}) {
-            const response = await fetch(url, {method: body === undefined ? 'GET' : 'POST', credentials: 'omit', headers: body === undefined ? {} : {'Content-Type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body)});
+            const headers = body === undefined ? {} : {'Content-Type': 'application/json'};
+            if (options.onGroup) headers.Accept = 'application/x-ndjson';
+            const response = await fetch(url, {method: body === undefined ? 'GET' : 'POST', credentials: 'omit', headers, signal: options.signal, body: body === undefined ? undefined : JSON.stringify(body)});
+            if (response.ok && options.onGroup && response.headers?.get('Content-Type')?.startsWith('application/x-ndjson')) {
+                return readWatchSearch(response, options.onGroup);
+            }
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || '请求失败');
             options.onResponse?.(response);
             return data;
+        }
+        async function readWatchSearch(response, onGroup) {
+            const reader = response.body.getReader(), decoder = new TextDecoder();
+            const groups = [];
+            let buffer = '', metadata = {};
+            try {
+                while (true) {
+                    const {done, value} = await reader.read();
+                    if (done) throw new Error('全源搜索连接中断，已返回的结果仍可使用。');
+                    const lines = (buffer + decoder.decode(value, {stream: true})).split('\n');
+                    buffer = lines.pop();
+                    for (const line of lines) {
+                        const record = JSON.parse(line);
+                        if (record.done) return {...metadata, groups};
+                        if (record.group) {
+                            groups[record.index] = record.group;
+                            onGroup(record.group, record.index);
+                        } else metadata = record;
+                    }
+                }
+            } finally {
+                await reader.cancel().catch(() => {});
+                reader.releaseLock();
+            }
         }
         async function download(url, filename) {
             try {

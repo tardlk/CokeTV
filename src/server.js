@@ -6,6 +6,7 @@ import staticPlugin from '@fastify/static';
 import compress from '@fastify/compress';
 import fs from 'fs/promises';
 import {createReadStream} from 'fs';
+import {PassThrough} from 'node:stream';
 import path from 'path';
 import net from 'net';
 import {pathToFileURL} from 'url';
@@ -37,7 +38,7 @@ import {sourceOperation} from './source-operation.js';
 import {listenApp} from './listen.js';
 import {createSourceExecutor} from './home-cache.js';
 import {createHotBanner} from './hot-banner.js';
-import {sourceRequestSignals} from './source-queue.js';
+import {sourceAbortError, sourceRequestSignals} from './source-queue.js';
 import {createSourceCovers} from './source-covers.js';
 import {sourceImages} from './source-images.js';
 
@@ -353,21 +354,50 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
     // Aggregate search for navigation-style sources (e.g. a hot-list source that
     // links each item to the other enabled search sources). Only searchable,
     // non-navigation sources are queried; failures and timeouts are partial.
-    const AGGREGATE_LIMIT = 12, AGGREGATE_TIMEOUT = 6000, AGGREGATE_CACHE_MS = 30000;
+    const AGGREGATE_LIMIT = 12, AGGREGATE_TIMEOUT = 30000, AGGREGATE_CACHE_MS = 30000;
+    const SEARCH_STREAM_TYPE = 'application/x-ndjson';
     const aggregateCache = new Map();
-    const searchWithTimeout = (load, timeout, parentSignal) => {
-        let timer;
+    async function aggregateSearch(request, selected, metadata, emitGroup) {
         const controller = new AbortController();
-        const signal = parentSignal ? AbortSignal.any([parentSignal, controller.signal]) : controller.signal;
-        return Promise.race([
-            load(signal),
-            new Promise((_, reject) => { timer = setTimeout(() => {
-                controller.abort(new DOMException('搜索超时', 'TimeoutError'));
-                reject(Object.assign(new Error('搜索超时'), {statusCode: 504}));
-            }, timeout); }),
-        ]).finally(() => clearTimeout(timer));
-    };
-    app.get('/watch/search', async request => {
+        const signal = AbortSignal.any([request.sourceSignal, controller.signal]);
+        const abortMessage = () => signal.reason?.name === 'TimeoutError'
+            ? '本轮搜索达到等待上限' : sourceAbortError(signal).message;
+        let onAbort;
+        const cancelled = new Promise(resolve => {
+            onAbort = () => resolve(abortMessage());
+            if (signal.aborted) onAbort();
+            else signal.addEventListener('abort', onAbort, {once: true});
+        });
+        const timer = setTimeout(() => controller.abort(new DOMException('本轮搜索达到等待上限', 'TimeoutError')), AGGREGATE_TIMEOUT);
+        try {
+            const groups = await Promise.all(selected.map(async (instance, index) => {
+                const script = store.state.scripts.find(item => item.id === instance.scriptId);
+                const started = Date.now(), source = {id: instance.id, name: instance.name};
+                const failed = error => ({source, results: [], pagecount: 0, error, took: Date.now() - started});
+                const search = async () => {
+                    if (!script) return failed('脚本不存在');
+                    if (signal.aborted) return failed(abortMessage());
+                    const scoped = Object.create(request);
+                    scoped.activity = {...activity.context(request)};
+                    scoped.sourceSignal = signal;
+                    try {
+                        // Runner applies the source execution limit after this job leaves the queue.
+                        const result = await content.query(scoped, {script, instance, file: store.scriptPath(script)}, {wd: metadata.query, pg: metadata.page}, undefined, {webCover: true});
+                        return {source, results: Array.isArray(result?.list) ? result.list.slice(0, 50) : [],
+                            pagecount: Number(result?.pagecount) || 1, took: Date.now() - started};
+                    } catch (error) { return failed(signal.aborted ? abortMessage() : error?.message || '源搜索失败'); }
+                };
+                const group = await Promise.race([search(), cancelled.then(failed)]);
+                emitGroup(index, group);
+                return group;
+            }));
+            return {...metadata, groups};
+        } finally {
+            clearTimeout(timer);
+            signal.removeEventListener('abort', onAbort);
+        }
+    }
+    app.get('/watch/search', {compress: false}, async (request, reply) => {
         const wd = request.query.wd;
         if (!checkString(wd, 200)) throw fail('搜索内容不能为空');
         const pg = Math.max(1, Math.min(100, Number(request.query.pg) || 1));
@@ -379,29 +409,31 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
         const selected = candidates.slice(0, AGGREGATE_LIMIT);
         const cacheKey = `${wd}|${pg}|${candidates.map(instance => instance.id).join(',')}`;
         const cached = aggregateCache.get(cacheKey);
-        if (cached && Date.now() - cached.at < AGGREGATE_CACHE_MS) return cached.payload;
-        const groups = await Promise.all(selected.map(async instance => {
-            const script = store.state.scripts.find(item => item.id === instance.scriptId);
-            const started = Date.now();
-            try {
-                if (!script) throw fail('脚本不存在', 404);
-                const scoped = Object.create(request);
-                scoped.activity = {...activity.context(request)};
-                const result = await searchWithTimeout(signal => {
-                    scoped.sourceSignal = signal;
-                    return content.query(scoped, {script, instance, file: store.scriptPath(script)}, {wd, pg}, undefined, {webCover: true});
-                }, AGGREGATE_TIMEOUT, request.sourceSignal);
-                return {source: {id: instance.id, name: instance.name}, results: Array.isArray(result?.list) ? result.list.slice(0, 50) : [],
-                    pagecount: Number(result?.pagecount) || 1, took: Date.now() - started};
-            } catch (error) {
-                return {source: {id: instance.id, name: instance.name}, results: [], pagecount: 0,
-                    error: error.message, took: Date.now() - started};
+        const metadata = {query: wd, page: pg, truncated: candidates.length > selected.length, limit: AGGREGATE_LIMIT, timeoutMs: AGGREGATE_TIMEOUT};
+        async function load(emitGroup = () => {}) {
+            if (cached && Date.now() - cached.at < AGGREGATE_CACHE_MS) {
+                cached.payload.groups.forEach((group, index) => emitGroup(index, group));
+                return cached.payload;
             }
-        }));
-        const payload = {query: wd, page: pg, groups, truncated: candidates.length > selected.length, limit: AGGREGATE_LIMIT, timeoutMs: AGGREGATE_TIMEOUT};
-        if (aggregateCache.size >= 50) aggregateCache.delete(aggregateCache.keys().next().value);
-        if (!request.sourceSignal?.aborted) aggregateCache.set(cacheKey, {at: Date.now(), payload});
-        return payload;
+            const payload = await aggregateSearch(request, selected, metadata, emitGroup);
+            if (!request.sourceSignal.aborted && payload.groups.every(group => !group.error)) {
+                if (aggregateCache.size >= 50) aggregateCache.delete(aggregateCache.keys().next().value);
+                aggregateCache.set(cacheKey, {at: Date.now(), payload});
+            }
+            return payload;
+        }
+        reply.header('Vary', 'Accept');
+        if (request.headers.accept !== SEARCH_STREAM_TYPE) return load();
+        const stream = new PassThrough();
+        reply.type(SEARCH_STREAM_TYPE).header('Cache-Control', 'no-store, no-transform').header('X-Accel-Buffering', 'no');
+        // Flush metadata immediately so that clients and reverse proxies can start reading.
+        stream.write(JSON.stringify(metadata) + '\n');
+        void load((index, group) => {
+            if (!stream.destroyed && !request.sourceSignal.aborted) stream.write(JSON.stringify({index, group}) + '\n');
+        }).then(() => {
+            if (!stream.destroyed) stream.end('{"done":true}\n');
+        }, error => stream.destroy(error));
+        return reply.send(stream);
     });
     const watchSource = request => {
         if (!store.state.instances.some(instance => instance.id === request.params.id)) throw fail('源不存在', 404);

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
 import {createApp} from '../src/server.js';
 
 const navigationSource = `export default {
@@ -87,4 +88,56 @@ test('导航源标记可见，聚合搜索只查可搜索的非导航源并按�
     assert.equal(brokenGroup.results.length, 0);
     assert.match(brokenGroup.error, /站点暂时不可用/);
     assert.equal(partial.json().groups.find(group => group.source.id === firstInstance.id).results[0].vod_id, 'a-1');
+});
+
+test('全源搜索先返回已完成的源，后续源可排队超过旧的六秒上限', async t => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'coketv-nav-stream-'));
+    const app = await createApp({directory});
+    t.after(async () => { await app.close(); await fs.rm(directory, {recursive: true, force: true}); });
+    const names = ['先返回', '排队一', '排队二', '排队三'];
+    for (const name of names) {
+        const script = await app.store.saveScript('dr3', name + '.js', searchSource(name, name));
+        const instance = app.store.state.instances.find(item => item.scriptId === script.id);
+        app.runner.assignments.set(instance.id, 0);
+    }
+    app.runner.startWorker = async worker => {
+        worker.child ||= {send(message) {
+            const name = path.basename(message.source.file, '.js');
+            void delay(['排队一', '排队二'].includes(name) ? 3100 : 0).then(() => {
+                const pending = worker.current;
+                if (pending?.id !== message.id) return;
+                worker.current = null;
+                clearTimeout(pending.timer);
+                pending.resolve({list: [{vod_id: name, vod_name: name}]});
+            });
+        }};
+    };
+    const url = await app.listen({host: '127.0.0.1', port: 0});
+    const response = await fetch(url + '/watch/search?wd=sample', {
+        headers: {Accept: 'application/x-ndjson', 'Accept-Encoding': 'gzip'},
+        signal: AbortSignal.timeout(15_000),
+    });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /^application\/x-ndjson/);
+    assert.equal(response.headers.get('content-encoding'), null);
+    let buffer = '';
+    const records = [];
+    for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+        const lines = (buffer + chunk).split('\n');
+        buffer = lines.pop();
+        for (const line of lines) {
+            const record = JSON.parse(line);
+            records.push(record);
+            if (record.group?.source.name === '先返回') {
+                assert.ok(app.runner.waiting > 0, '前端已收到结果时应还有其他源在运行或排队');
+            }
+        }
+    }
+    assert.equal(records[0].query, 'sample');
+    assert.deepEqual(records.at(-1), {done: true});
+    assert.deepEqual(records.filter(item => item.group).map(item => item.group.results[0]?.vod_name), names);
+    assert.ok(records.at(-2).group.took >= 6000);
+    const cached = await app.inject('/watch/search?wd=sample');
+    assert.deepEqual(cached.json().groups.map(item => item.source.name), names);
+    assert.equal(app.runner.waiting, 0);
 });

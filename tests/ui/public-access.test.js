@@ -29,6 +29,27 @@ async function start(path = '/') {
     await flushPromises();
 }
 describe('观影公开，管理需要密码', () => {
+    it('分块读取全源搜索结果并按源顺序返回完整结果', async () => {
+        await start();
+        const group = {source: {id: 'a', name: '来源甲'}, results: [{vod_name: '两京十五日'}]};
+        const bytes = new TextEncoder().encode([
+            JSON.stringify({query: '两京十五日', truncated: false}),
+            JSON.stringify({index: 1, group}),
+            JSON.stringify({index: 0, group: {...group, source: {id: 'b'}}}),
+            '{"done":true}', '',
+        ].join('\n'));
+        const stream = new ReadableStream({start(controller) {
+            for (let offset = 0; offset < bytes.length; offset += 13) controller.enqueue(bytes.subarray(offset, offset + 13));
+            controller.close();
+        }});
+        fetch.mockResolvedValueOnce(new Response(stream, {headers: {'Content-Type': 'application/x-ndjson'}}));
+        const onGroup = vi.fn(), signal = new AbortController().signal;
+        const data = await wrapper.vm.watchApi('/watch/search?wd=sample', undefined, {onGroup, signal});
+        expect(fetch.mock.calls.at(-1)[1]).toMatchObject({headers: {Accept: 'application/x-ndjson'}, signal});
+        expect(onGroup.mock.calls.map(([result, index]) => [result.source.id, index])).toEqual([['a', 1], ['b', 0]]);
+        expect(data.groups.map(result => result.source.id)).toEqual(['b', 'a']);
+        expect(data.groups[1].results[0].vod_name).toBe('两京十五日');
+    });
     it.each(['/', '/watch', '/watch/play?source=source&vod=one', '/watch/history?source=source'])('%s 匿名直接进入观影，不读取管理状态或发送管理凭据', async path => {
         await start(path);
         if (path.startsWith('/watch/history')) expect(location.pathname + location.search).toBe('/watch?source=source');
