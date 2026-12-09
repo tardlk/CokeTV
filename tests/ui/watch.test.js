@@ -158,13 +158,19 @@ describe('网页观影流程', () => {
         expect(document.querySelector('.watch-search-panel').textContent).toContain('此源不支持搜索');
         expect(api).not.toHaveBeenCalled();
     });
-    it('桌面与手机影视站均打开选源，选源后进入对应首页', async () => {
-        await start();
-        await button('影视站').trigger('click'); await flushPromises();
+    it('移除桌面三处选源按钮，搜索面板和手机底栏仍可切换源', async () => {
+        await start(undefined, [...sources, {...sources[0], id: 'b', name: '第二源'}]);
+        expect(wrapper.find('.watch-desktop-nav').findAll('button').map(item => item.text().trim())).toEqual(['我的', '管理后台']);
+        expect(wrapper.find('.watch-browse-toolbar > button').exists()).toBe(false);
+        expect(wrapper.find('.watch-source-fab, [aria-label="选择影视源"]').exists()).toBe(false);
+        await wrapper.find('[aria-label="搜索影片"]').trigger('focus'); await flushPromises();
+        document.querySelector('.watch-search-context button').click(); await flushPromises();
         expect(document.querySelector('[role="dialog"]').textContent).toContain('选择影视源');
-        document.querySelector('.watch-source-list button').click(); await flushPromises();
+        [...document.querySelectorAll('.watch-source-list button')].find(item => item.textContent.includes('第二源')).click(); await flushPromises();
         expect(document.querySelector('[role="dialog"]')).toBeNull();
         expect(location.pathname).toBe('/watch');
+        expect(new URLSearchParams(location.search).get('source')).toBe('b');
+        expect(api).toHaveBeenCalledWith('/watch/sources/b', undefined, expect.anything());
         await wrapper.find('.watch-mobile-nav a[href="/watch"]').trigger('click'); await flushPromises();
         expect(document.querySelector('[role="dialog"]').textContent).toContain('选择影视源');
     });
@@ -176,7 +182,7 @@ describe('网页观影流程', () => {
     });
     it('停用源不会执行，用户可选择其他源', async () => {
         await start('/watch?source=disabled'); expect(api).not.toHaveBeenCalled(); expect(wrapper.text()).toContain('此源不存在或已停用');
-        await wrapper.find('[aria-label="选择影视源"]').trigger('click'); await flushPromises();
+        await button('切换源').trigger('click'); await flushPromises();
         expect(document.querySelector('.watch-source-list').textContent).not.toContain('停用源');
     });
     it('解析失败显示原因，未配置解析时给出可执行提示', async () => {

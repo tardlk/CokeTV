@@ -1,6 +1,6 @@
 <script setup>
 import {computed, ref, watch, onMounted, onBeforeUnmount, defineAsyncComponent, nextTick} from 'vue';
-import {Film, Search, Settings2, UserRound, ArrowLeft, List, Grid2X2, ArrowDownUp, LocateFixed, ListVideo, SkipForward, Heart, Copy, Play, X, Filter, Check} from '@lucide/vue';
+import {Film, Search, Settings2, UserRound, ArrowLeft, List, Grid2X2, ArrowDownUp, LocateFixed, ListVideo, SkipForward, Heart, Copy, Play, X, Check} from '@lucide/vue';
 import {toast} from 'vue-sonner';
 import {resultObject, playlists, plainText, detailText, safeImage, readWatchStorage, saveWatchStorage} from './watch-model.js';
 import {pushRoute} from './navigation.js';
@@ -272,7 +272,10 @@ onBeforeUnmount(() => { ++dataVersion; ++playVersion; window.removeEventListener
           <p v-if="!searchRecords.length && !searchSuggestions.length">输入影片名，点击搜索或按回车。</p>
         </template>
       </PopoverContent></Popover>
-      <nav class="watch-desktop-nav" aria-label="观影导航"><Button variant="ghost" size="sm" aria-haspopup="dialog" :aria-expanded="sourceDialog" @click="openSites"><Film data-icon="inline-start" />影视站</Button><Button variant="ghost" size="sm" @click="navigate('/watch/history')"><UserRound data-icon="inline-start" />我的</Button><Button variant="ghost" size="sm" @click="emit('close')"><Settings2 data-icon="inline-start" />管理后台</Button></nav>
+      <nav class="watch-desktop-nav" aria-label="观影导航">
+        <Button variant="ghost" size="sm" @click="navigate('/watch/history')"><UserRound data-icon="inline-start" />我的</Button>
+        <Button variant="ghost" size="sm" @click="emit('close')"><Settings2 data-icon="inline-start" />管理后台</Button>
+      </nav>
     </div></header>
     <div v-if="isPlay && safeImage(detail?.vod_pic)" class="watch-backdrop" :style="backdrop" />
     <WatchCarousel v-if="showBanner && banner.length" :items="banner" @select="openBanner" />
@@ -304,7 +307,14 @@ onBeforeUnmount(() => { ++dataVersion; ++playVersion; window.removeEventListener
       </template>
       <template v-else>
         <div v-if="route.nav" class="watch-browse-toolbar watch-nav-toolbar"><div class="watch-nav-title"><h2>全源搜索 “{{route.nav}}”</h2><span v-if="!loading && !error">{{navCount}} 条 · {{navGroups.length}} 个源</span></div><Button variant="outline" size="sm" @click="backToBrowse">返回导航源</Button></div>
-        <div v-else class="watch-browse-toolbar"><Tabs :model-value="route.search?'search':route.category" @update:model-value="selectCategory"><TabsList class="watch-category-tabs"><TabsTrigger v-for="item in categories" :key="item.type_id" :value="String(item.type_id)">{{item.type_name}}</TabsTrigger><TabsTrigger v-if="route.search" value="search">搜索结果</TabsTrigger></TabsList></Tabs><Button variant="ghost" size="sm" @click="sourceDialog=true"><Filter data-icon="inline-start" /><span class="truncate">{{source?.name||'选择源'}}</span></Button></div>
+        <div v-else class="watch-browse-toolbar">
+          <Tabs :model-value="route.search?'search':route.category" @update:model-value="selectCategory">
+            <TabsList class="watch-category-tabs">
+              <TabsTrigger v-for="item in categories" :key="item.type_id" :value="String(item.type_id)">{{item.type_name}}</TabsTrigger>
+              <TabsTrigger v-if="route.search" value="search">搜索结果</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </div>
         <div v-if="activeFilters.length && !route.search && !route.nav" class="watch-filters"><Field v-for="group in activeFilters" :key="group.key"><FieldLabel :for="'watch-filter-'+group.key">{{group.name}}</FieldLabel><NativeSelect :id="'watch-filter-'+group.key" v-model="filters[group.key]" @update:model-value="loadData"><option value="">全部</option><option v-for="item in group.value||[]" :key="item.v" :value="item.v">{{item.n}}</option></NativeSelect></Field></div>
         <p v-if="route.search" class="watch-search-status" role="status">{{loading?'正在 '+source?.name+' 搜索“'+route.search+'”…':'“'+route.search+'” · '+source?.name+' · 第 '+route.pg+' 页'}}<Button variant="ghost" size="sm" @click="backToBrowse">返回首页</Button></p>
         <p v-if="route.nav" class="watch-search-status" role="status">{{loading?'正在搜索全部可用源…':'全源搜索 “'+route.nav+'”'}}<Button variant="ghost" size="sm" @click="backToBrowse">返回导航源</Button></p>
@@ -326,7 +336,6 @@ onBeforeUnmount(() => { ++dataVersion; ++playVersion; window.removeEventListener
       </template>
       <Alert v-if="error" class="watch-error" variant="destructive"><AlertTitle>加载失败</AlertTitle><AlertDescription>{{error}}<div class="flex gap-2 mt-3"><Button variant="outline" size="sm" @click="loadData">重试</Button><Button variant="outline" size="sm" @click="sourceDialog=true">切换源</Button></div></AlertDescription></Alert>
     </main>
-    <Button v-if="!isPlay && !isHistory" class="watch-source-fab" size="icon" aria-label="选择影视源" @click="sourceDialog=true"><Filter /></Button>
     <nav class="watch-mobile-nav" aria-label="观影导航"><a href="/watch" aria-haspopup="dialog" :aria-expanded="sourceDialog" :aria-current="!isHistory?'page':undefined" @click.prevent="openSites"><Film /><span>影视站</span></a><a href="/watch/history" :aria-current="isHistory?'page':undefined" @click.prevent="navigate('/watch/history')"><UserRound /><span>我的</span></a><a href="/admin" @click.prevent="emit('close')"><Settings2 /><span>管理后台</span></a></nav>
     <Dialog v-model:open="sourceDialog"><DialogContent class="watch-theme dark watch-source-dialog"><DialogHeader><DialogTitle>选择影视源</DialogTitle><DialogDescription class="sr-only">选择已启用的源浏览影片。</DialogDescription></DialogHeader><InputGroup><InputGroupInput v-model="sourceQuery" placeholder="搜索源" aria-label="搜索影视源" /><InputGroupAddon><Search /></InputGroupAddon></InputGroup><div class="watch-source-list"><button v-for="item in pickerSources" :key="item.id" @click="selectSource(item.id)"><Film /><span>{{item.name}}</span><Badge v-if="item.navigation" variant="outline">导航</Badge><Check v-if="item.id===source?.id" /></button><p v-if="!pickerSources.length">没有匹配的源</p></div></DialogContent></Dialog>
     <Dialog v-model:open="episodeDialog"><DialogContent class="watch-theme dark watch-episode-dialog"><DialogHeader><DialogTitle>选集</DialogTitle><DialogDescription class="sr-only">{{detail?.vod_name}}</DialogDescription></DialogHeader><Tabs v-if="lines.length>1" :model-value="String(lineIndex)" @update:model-value="chooseEpisode(0,Number($event))"><TabsList class="watch-line-tabs"><TabsTrigger v-for="(line,index) in lines" :key="index" :value="String(index)">{{line.name}}</TabsTrigger></TabsList></Tabs><div class="watch-episode-list"><button v-for="episode in episodes" :key="episode.index" class="watch-episode" :aria-current="episode.index===currentEpisode?.index?'true':undefined" @click="chooseEpisode(episode.index)">{{episode.name}}</button></div></DialogContent></Dialog>
