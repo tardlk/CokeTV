@@ -105,6 +105,7 @@ async function open(input = {}) {
                     key: 'nodejs_coketv_' + site.id, name: site.name, type: 3,
                     api: '/spider/coketv_' + site.id + '/3', searchable: site.searchable ? 1 : 0,
                     quickSearch: 0, filterable: site.filterable ? 1 : 0,
+                    ...(site.navigation ? {indexs: 1} : {}),
                 }))}, read: {sites: []}, comic: {sites: []}, music: {sites: []}, pan: {sites: []}, color: []});
             }
             const match = url.pathname.match(/^\/spider\/coketv_([A-Za-z0-9_-]+)\/3\/(init|home|homeVod|category|detail|search|play)\/?$/);

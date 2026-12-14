@@ -1,4 +1,5 @@
 import {SOURCE_TIMEOUT} from './runtime-defaults.js';
+import {MAX_EPISODE_ID, navigationCards, navigationDetail, navigationEpisode} from './cat-navigation.js';
 import {sourceAvailable} from './paths.js';
 import fs from 'node:fs/promises';
 import {createHash} from 'node:crypto';
@@ -61,7 +62,8 @@ export function registerCatSubscriptions(app, {store, baseUrl, execute, play, se
         return {timeout: SOURCE_TIMEOUT, sites: sub.instances.flatMap(id => {
             const instance = store.state.instances.find(item => item.id === id && sourceAvailable(store.state, item));
             if (!instance || !store.state.scripts.some(item => item.id === instance.scriptId)) return [];
-            return [{id: instance.id, name: instance.name, searchable: !!instance.searchable, filterable: !!instance.filterable}];
+            return [{id: instance.id, name: instance.name, searchable: !!instance.searchable,
+                filterable: !!instance.filterable, navigation: !!instance.navigation}];
         })};
     });
     route('POST', '/api/:source/:action', async (request, reply) => {
@@ -87,13 +89,19 @@ export function registerCatSubscriptions(app, {store, baseUrl, execute, play, se
             if (!resolved.instance.searchable) throw fail('此源不支持搜索', 409);
             query = {wd: text(body.wd, '搜索内容', 200), pg: Math.max(1, parseInt(body.page, 10) || 1)};
         } else if (action === 'play') {
-            text(body.id, '剧集', 50000);
+            text(body.id, '剧集', resolved.instance.navigation ? MAX_EPISODE_ID : 50000);
             if (body.flag !== undefined && typeof body.flag !== 'string') throw fail('播放线路无效');
-            const media = await play(request, resolved, {play: body.id, flag: body.flag || '', parser: body.parser, delivery: body.delivery}, sub);
+            const target = resolved.instance.navigation ? navigationEpisode(store, sub, body.id)
+                : {resolved, play: body.id, flag: body.flag || ''};
+            const media = await play(request, target.resolved, {play: target.play, flag: target.flag, parser: body.parser, delivery: body.delivery}, sub);
             if (media.parse === 1) return {parse: 1, url: media.url, header: {}};
             if (media.direct) return {parse: 0, url: media.url, header: media.headers, type: media.type};
-            return {parse: 0, url: mediaUrl(request, sub, resolved.instance, media.url, media.headers, media.type, media.netdiskRevision), header: {}, type: media.type};
+            return {parse: 0, url: mediaUrl(request, sub, target.resolved.instance, media.url, media.headers, media.type, media.netdiskRevision), header: {}, type: media.type};
         } else throw fail('方法不存在', 404);
+        if (detailIds && resolved.instance.navigation) {
+            app.activity?.bind(request, resolved.instance, query, sub);
+            return navigationDetail(request, store, sub, execute, detailIds);
+        }
         if (detailIds) {
             // Some compatible engines accept only the first ID. Aggregate here
             // without changing their original execution contract.
@@ -105,7 +113,8 @@ export function registerCatSubscriptions(app, {store, baseUrl, execute, play, se
             }
             return {list};
         }
-        const result = await execute(request, resolved, query, sub);
+        const data = await execute(request, resolved, query, sub);
+        const result = resolved.instance.navigation ? navigationCards(data) : data;
         return action === 'homeVod' ? {list: result.list || []} : result;
     });
     route(['GET','HEAD'], '/media/:source/:ticket/:file', async (request, reply) => {

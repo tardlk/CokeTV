@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createApp} from '../src/server.js';
+import catClient from '../src/cat-client.cjs';
 
 const navigationSource = `export default {
     meta: {title: '导航热播', lang: 'dr3', navigation: true},
@@ -65,6 +66,29 @@ test('导航源标记可见，聚合搜索只查可搜索的非导航源并按�
         searchUrl.pathname = '/api/' + secondInstance.id;
         assert.equal((await app.inject(searchUrl.pathname + searchUrl.search)).statusCode, 403);
     }
+
+    // CatPawOpen reads indexs from the local connection program's /config.
+    const base = await app.listen({host: '127.0.0.1', port: 0});
+    const address = await catClient.start({version: 1, endpoint: base + '/cat/' + subscription.token});
+    t.after(() => catClient.stop());
+    const local = 'http://127.0.0.1:' + address.port;
+    const config = await (await fetch(local + '/config')).json();
+    const [catalog, playable] = config.video.sites;
+    assert.deepEqual(config.video.sites.map(site => site.name), ['导航热播', '搜索甲']);
+    assert.equal(catalog.indexs, 1);
+    assert.equal(catalog.searchable, 0);
+    assert.equal(playable.indexs, undefined);
+    assert.equal(playable.searchable, 1);
+    const call = async (site, action, body) => {
+        const response = await fetch(local + site.api + '/' + action, {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+        });
+        assert.equal(response.status, 200);
+        return response.json();
+    };
+    const hot = await call(catalog, 'homeVod', {});
+    const found = await call(playable, 'search', {wd: hot.list[0].vod_name, page: 1});
+    assert.equal(found.list[0].vod_name, '热播片 · 搜索甲');
 
     // Disable the failure source for the happy path, then include it explicitly.
     await app.store.mutate(state => { state.instances.find(item => item.id === brokenInstance.id).enabled = false; });
