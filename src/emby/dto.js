@@ -4,8 +4,7 @@ export function sourceDTO(item,version,base,token,sessionId) {
     const url=`${base}/emby/Videos/${item.id}/stream.${version.container||'mp4'}?${query}`;
     return {Id:version.id,ItemId:item.id,Name:version.name,Type:'Default',Protocol:'Http',Path:url,DirectStreamUrl:url,IsRemote:true,Container:version.container||'mp4',SupportsDirectPlay:true,SupportsDirectStream:true,SupportsTranscoding:false,MediaStreams:[],RequiredHttpHeaders:{},AddApiKeyToDirectStreamUrl:false};
 }
-export function itemDTO(item,{db,serverId,user,base,token}) {
-    const state=db.get('userdata',`${user.id}:${item.id}`)||{};
+export function itemDTO(item,{serverId,base,token},state={}) {
     const folder=['CollectionFolder','Series','Season'].includes(item.type);
     return {Id:item.id,Name:item.name,ServerId:serverId,Type:item.type,IsFolder:folder,MediaType:folder?undefined:'Video',ParentId:item.parentId,
         Overview:item.overview||'',Genres:item.genres||[],ProviderIds:{},Etag:item.etag||item.id,SortName:item.name,ProductionYear:item.year||undefined,

@@ -28,6 +28,11 @@ export class EmbyStore {
         try {
             this.db=new Database(file);
             this.db.exec('PRAGMA journal_mode=DELETE; CREATE TABLE IF NOT EXISTS records (namespace TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(namespace,id));');
+            // Infuse asks for top-level titles, then seasons and episodes by series.
+            // Index only catalog rows. The records table and stable IDs stay unchanged.
+            this.db.exec(`CREATE INDEX IF NOT EXISTS catalog_type_series
+                ON records(namespace, json_extract(body,'$.type'), json_extract(body,'$.seriesId'))
+                WHERE namespace GLOB 'catalog:*'`);
             this.bytes=Number(this.db.get('SELECT COALESCE(SUM(length(CAST(body AS BLOB))),0) AS bytes FROM records').bytes);
             const version=this.get('meta','schema');if(version && version!==1)throw Error('schema');
             if(!version)this.put('meta','schema',1);
@@ -36,6 +41,26 @@ export class EmbyStore {
     }
     get(namespace,id) {const row=this.db?.get('SELECT body FROM records WHERE namespace=? AND id=?',[namespace,id]);return row?JSON.parse(row.body):undefined;}
     all(namespace) {return this.db?this.db.all('SELECT body FROM records WHERE namespace=? ORDER BY id',[namespace]).map(row=>JSON.parse(row.body)):[];}
+    catalogItems(libraryId,{type,seriesIds,ids}={}) {
+        const namespace='catalog:'+libraryId;
+        if(!type&&!seriesIds&&!ids)return this.all(namespace);
+        if(!this.db||ids?.length===0||seriesIds?.length===0)return [];
+        const params=[namespace];
+        let sql="SELECT body FROM records WHERE namespace=? AND namespace GLOB 'catalog:*'";
+        if(type) {sql+=" AND json_extract(body,'$.type')=?";params.push(type);}
+        if(seriesIds) {sql+=" AND json_extract(body,'$.seriesId') IN (SELECT value FROM json_each(?))";params.push(JSON.stringify(seriesIds));}
+        if(ids) {sql+=' AND id IN (SELECT value FROM json_each(?))';params.push(JSON.stringify(ids));}
+        return this.db.all(sql,params).map(row=>JSON.parse(row.body));
+    }
+    userStates(userId,itemIds) {
+        // The primary key is (namespace, id), with id = userId + ':' + itemId.
+        // A half-open range selects just this viewer, even for legacy records.
+        if(!this.db||itemIds?.length===0)return new Map();
+        const rows=itemIds?this.db.all("SELECT id,body FROM records WHERE namespace='userdata' AND id IN (SELECT value FROM json_each(?))",
+            [JSON.stringify(itemIds.map(id=>userId+':'+id))])
+            :this.db.all("SELECT id,body FROM records WHERE namespace='userdata' AND id>=? AND id<?",[userId+':',userId+';']);
+        return new Map(rows.map(row=>[row.id.slice(userId.length+1),JSON.parse(row.body)]));
+    }
     put(namespace,id,value) {
         const body=JSON.stringify(value);
         if(Buffer.byteLength(body)>16*1024*1024)throw Object.assign(new Error('Emby条目超过容量限制'),{statusCode:413});

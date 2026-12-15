@@ -337,3 +337,89 @@ test('Emby准备大量分集时批量持久化稳定ID，避免逐条自动提�
     try{await provision(f);assert.ok(identities>10);assert.equal(unbatched,0,'作品稳定ID必须批量写入，不能逐条触发磁盘提交');}
     finally{EmbyStore.prototype.put=originalPut;EmbyStore.prototype.transaction=originalTransaction;}
 });
+
+test('Infuse 首页、详情、附加内容、分季和续播按需查询，撤销源后即时失效',async t=>{
+    const f=await fixture(t),p=await provision(f);
+    const root='/Users/'+p.user.id+'/Items';
+    const get=async(url,status=200)=>{
+        const response=await f.app.inject({url,headers:p.headers});
+        assert.equal(response.statusCode,status,response.body);
+        return response.json();
+    };
+    const all=EmbyStore.prototype.all,lookup=EmbyStore.prototype.get;
+    const scans=[];
+    let stateReads=0;
+    t.mock.method(EmbyStore.prototype,'all',function(namespace){
+        if(namespace.startsWith('catalog:')||namespace==='userdata')scans.push(namespace);
+        return all.call(this,namespace);
+    });
+    t.mock.method(EmbyStore.prototype,'get',function(namespace,id){
+        if(namespace==='userdata')stateReads++;
+        return lookup.call(this,namespace,id);
+    });
+    const latest=await get(root+'/Latest?ParentId='+p.library.id+'&StartIndex=0&Limit=20');
+    assert.equal(latest.length,2);
+    assert.ok(latest.every(i=>i.Type==='Series'));
+    const series=latest[0].Id;
+    assert.equal((await get(root+'/'+series)).ParentId,p.library.id);
+    assert.deepEqual(await get(root+'/'+series+'/LocalTrailers'),[]);
+    assert.deepEqual(await get(root+'/'+series+'/SpecialFeatures'),[]);
+    assert.deepEqual(await get('/emby/items/'+series+'/specialfeatures'),[]);
+    await get(root+'/missing/SpecialFeatures',404);
+    assert.equal((await f.app.inject('/Items/'+series+'/SpecialFeatures')).statusCode,401);
+    const seasons=await get('/Shows/'+series+'/Seasons?StartIndex=0&Limit=200');
+    assert.equal(seasons.TotalRecordCount,1);
+    const episodes=await get('/Shows/'+series+'/Episodes?SeasonId='+seasons.Items[0].Id);
+    assert.equal(episodes.TotalRecordCount,2);
+    assert.ok(episodes.Items.every(ep=>ep.SeriesId===series&&ep.MediaSources.length===2));
+    assert.equal((await get(root+'/Resume?Limit=40&Recursive=true')).TotalRecordCount,0);
+    assert.equal((await get('/Shows/NextUp')).TotalRecordCount,0);
+    assert.ok(stateReads<=1,'仅单项详情允许单独读取观看状态');
+    const progress=await f.app.inject({method:'POST',url:'/Sessions/Playing/Progress',headers:p.headers,
+        payload:{ItemId:episodes.Items[0].Id,PositionTicks:123456}});
+    assert.equal(progress.statusCode,204);
+    const resume=await get(root+'/Resume?Limit=40&Recursive=true');
+    assert.equal(resume.TotalRecordCount,1);
+    assert.equal(resume.Items[0].UserData.PlaybackPositionTicks,123456);
+    assert.equal((await get('/Shows/NextUp')).Items[0].Id,episodes.Items[0].Id);
+    assert.deepEqual(scans,[],'上述请求不能读取整库目录或所有用户记录');
+    f.app.store.state.subscriptions.find(s=>s.id==='viewer-sub').instances=[];
+    for(const url of [root+'/'+series,root+'/'+series+'/SpecialFeatures','/Shows/'+series+'/Episodes'])await get(url,404);
+    assert.equal((await get(root+'/Resume')).TotalRecordCount,0);
+    assert.equal((await get('/Shows/NextUp')).TotalRecordCount,0);
+});
+
+test('Infuse 混合媒体库投影、最近观看顺序和用户进度在重启后保持隔离',async t=>{
+    const f=await fixture(t),original=f.app.runner.run;
+    f.app.runner.run=async(...args)=>{
+        const data=await original(...args);
+        if(args[1].ac==='detail'&&args[1].ids==='one')data.list[0].type_name='电影';
+        return data;
+    };
+    const login=async Pw=>(await f.app.inject({method:'POST',url:'/Users/AuthenticateByName',payload:{Username:'coke',Pw}})).json();
+    const first=await login('subscription-secret');
+    const call=async(url,session=first,payload)=>{
+        const response=await f.app.inject({url,headers:{'x-emby-token':session.AccessToken},
+            ...(payload?{method:'POST',payload}:{})});
+        assert.equal(response.statusCode,payload?204:200,response.body);
+        if(!payload)return response.json();
+    };
+    const views=(await call('/Users/'+first.User.Id+'/Views')).Items;
+    const movies=views.find(v=>v.CollectionType==='movies'),shows=views.find(v=>v.CollectionType==='tvshows');
+    const movie=(await call('/Items?ParentId='+movies.Id)).Items[0];
+    const series=(await call('/Items?ParentId='+shows.Id)).Items[0];
+    assert.equal((await call('/Items/'+movie.Id)).ParentId,movies.Id);
+    assert.equal((await call('/Items/'+series.Id)).ParentId,shows.Id);
+    const ep=(await call('/Shows/'+series.Id+'/Episodes')).Items[0];
+    for(const item of [ep,movie])await call('/Sessions/Playing/Progress',first,{ItemId:item.Id,PositionTicks:400});
+    await f.restart();
+    const resume='/Users/'+first.User.Id+'/Items/Resume';
+    assert.deepEqual((await call(resume)).Items.map(i=>i.Id),[movie.Id,ep.Id]);
+    assert.deepEqual((await call(resume+'?ParentId='+shows.Id)).Items.map(i=>i.Id),[ep.Id]);
+    assert.deepEqual((await call(resume+'?ParentId='+movies.Id)).Items.map(i=>i.Id),[movie.Id]);
+    f.app.store.state.subscriptions.push({id:'another',name:'另一订阅',token:'another-secret',enabled:true,instances:[f.source.id]});
+    const second=await login('another-secret');
+    assert.equal((await call('/Users/'+second.User.Id+'/Items/Resume',second)).TotalRecordCount,0);
+    assert.equal((await call('/Shows/NextUp',second)).TotalRecordCount,0);
+    assert.equal((await call('/Items/'+movie.Id,second)).UserData.PlaybackPositionTicks,0);
+});

@@ -69,10 +69,27 @@ export class Catalog {
         return library.kind==='Mixed'?['Movie','Series'].map(kind=>({...library,id:this.db.id(JSON.stringify(['source-view',library.id,kind])),catalogId:library.id,kind,name:library.name+(kind==='Movie'?' · 电影':' · 剧集')})):[library];
     }
     libraries(user,subscription) {return this.catalogs(subscription).flatMap(l=>this.projections(l));}
-    items(user,subscription,libraryId) {return this.catalogs(subscription).filter(l=>!libraryId||l.id===libraryId).flatMap(l=>{
-        const views=this.projections(l);
-        return this.db.all('catalog:'+l.id).map(item=>l.kind==='Mixed'&&['Movie','Series'].includes(item.type)?{...item,parentId:views.find(v=>v.kind===item.type).id}:item);
-    });}
+    project(item,views) {
+        if(!['Movie','Series'].includes(item.type))return item;
+        const view=views.find(v=>v.catalogId===item.libraryId&&v.kind===item.type);
+        return view?{...item,parentId:view.id}:item;
+    }
+    item(subscription,id) {
+        // At most 32 primary-key probes, only in enabled, subscribed libraries.
+        for(const library of this.catalogs(subscription)) {
+            const item=this.db.get('catalog:'+library.id,id);
+            if(item&&item.libraryId===library.id&&item.sourceId===library.sourceId)
+                return library.kind==='Mixed'?this.project(item,this.projections(library)):item;
+        }
+    }
+    items(user,subscription,libraryId,options) {
+        return this.catalogs(subscription).filter(l=>!libraryId||l.id===libraryId).flatMap(l=>{
+            const items=this.db.catalogItems(l.id,options);
+            if(l.kind!=='Mixed')return items;
+            const views=this.projections(l);
+            return items.map(item=>this.project(item,views));
+        });
+    }
     async detail(request,library,vodId) {
         const resolved=this.source(library);
         const value=object(await this.content.query(request,resolved,{ac:'detail',ids:vodId},undefined,{rawImages:true}));

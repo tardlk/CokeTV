@@ -57,19 +57,27 @@ export async function registerEmby(app,{store,content,baseUrl,serveMedia,isNetdi
         return {user,sub,session,key,token};
     };
     const allowed=(ctx,source)=>ctx.sub.instances.includes(source)&&store.state.instances.some(i=>i.id===source&&i.enabled);
-    const rows=(ctx,libraryId)=>catalog.items(ctx.user,ctx.sub,libraryId);
+    const rows=(ctx,libraryId,options)=>catalog.items(ctx.user,ctx.sub,libraryId,options);
     const itemAlias=itemId=>db.get('aliases',itemId)?.itemId||itemId;
     const findItem=(ctx,itemId)=>{
         itemId=itemAlias(itemId);
+        const item=catalog.item(ctx.sub,itemId);
+        if(item)return item;
         const library=catalog.libraries(ctx.user,ctx.sub).find(l=>l.id===itemId);
-        const item=rows(ctx).find(i=>i.id===itemId)||(library?libraryDTO(library):null);
-        if(!item)throw fail('条目不存在或不在观看范围内',404);return item;
+        if(!library)throw fail('条目不存在或不在观看范围内',404);
+        return libraryDTO(library);
     };
     const bindItem=(request,item)=>{
         app.activity?.bind(request,store.state.instances.find(i=>i.id===item.sourceId));
         app.activity?.identify(request,{title:item.seriesName||item.name,episode:item.type==='Episode'?item.name:undefined});
     };
-    const dto=(request,ctx,item)=>itemDTO(item,{db,serverId:db.get('meta','server'),user:ctx.user,base:baseUrl(request),token:ctx.token});
+    const dtoContext=(request,ctx)=>({serverId:db.get('meta','server'),base:baseUrl(request),token:ctx.token});
+    const dto=(request,ctx,item)=>itemDTO(item,dtoContext(request,ctx),db.get('userdata',ctx.user.id+':'+item.id));
+    const pageDTO=(request,ctx,items,states)=>{
+        const options=dtoContext(request,ctx);
+        states??=db.userStates(ctx.user.id,items.map(item=>item.id));
+        return items.map(item=>itemDTO(item,options,states.get(item.id)));
+    };
     const libraryDTO=l=>({id:l.id,name:l.name,type:'CollectionFolder',kind:l.kind,parentId:db.get('meta','server')});
     // /admin/emby* 与其他 /admin/* 一样，由 server.js 的全局 preHandler 统一做跨站来源校验，
     // 这里不再保留重复实现。公开的 /emby/*、/System/* 路由不在 /admin/ 前缀下，
@@ -172,28 +180,51 @@ export async function registerEmby(app,{store,content,baseUrl,serveMedia,isNetdi
     register('GET','/Users',(_request,_reply,ctx)=>[userDTO(ctx.user,db.get('meta','server'))]);
     for(const route of ['/Users/:userId/Items/Root','/Users/:userId/Items//','/Items/Root'])register('GET',route,()=>({Id:db.get('meta','server'),ServerId:db.get('meta','server'),Name:'CokeTV',Type:'UserRootFolder',IsFolder:true}));
     for(const route of ['/Users/:userId/Views','/Library/MediaFolders'])register('GET',route,(request,_reply,ctx)=>{
-        const items=catalog.libraries(ctx.user,ctx.sub).map(l=>dto(request,ctx,libraryDTO(l)));return {Items:items,TotalRecordCount:items.length,StartIndex:0};
+        const items=pageDTO(request,ctx,catalog.libraries(ctx.user,ctx.sub).map(libraryDTO));return {Items:items,TotalRecordCount:items.length,StartIndex:0};
     });
     register('GET','/Library/VirtualFolders',(_request,_reply,ctx)=>catalog.libraries(ctx.user,ctx.sub).map(l=>({Name:l.name,ItemId:l.id,CollectionType:l.kind==='Mixed'?'':l.kind==='Series'?'tvshows':'movies',Locations:[],RefreshStatus:'Idle',LibraryOptions:{EnableRealtimeMonitor:false}})));
     const list=(request,reply,ctx,mode='items')=>{
         const q={...request.query},views=catalog.libraries(ctx.user,ctx.sub);
         for(const key of ['ParentId','SeriesId','SeasonId'])if(q[key])q[key]=itemAlias(q[key]);
         const parent=views.find(l=>l.id===q.ParentId);
-        let items=rows(ctx,parent?.catalogId||parent?.id),libraries=views.map(libraryDTO);
-        if(mode==='resume')items=items.filter(i=>{const s=db.get('userdata',`${ctx.user.id}:${i.id}`);return s?.position>0&&!s.played;});
-        else if(mode==='next') {
-            const groups=new Map();for(const i of items.filter(i=>i.type==='Episode').sort((a,b)=>a.parentIndex-b.parentIndex||a.index-b.index)){const group=groups.get(i.seriesId)||[];group.push(i);groups.set(i.seriesId,group);}
-            items=[...groups.values()].flatMap(group=>{
-                if(!group.some(i=>{const s=db.get('userdata',`${ctx.user.id}:${i.id}`);return s?.played||s?.position>0;}))return [];
-                return group.find(i=>!db.get('userdata',`${ctx.user.id}:${i.id}`)?.played)||[];
-            });
+        const libraryId=parent?.catalogId||parent?.id,libraries=views.map(libraryDTO);
+        let items,states;
+        const state=item=>(states??=db.userStates(ctx.user.id)).get(item.id);
+        if(request.params.seriesId) {
+            const series=findItem(ctx,request.params.seriesId);
+            if(series.type!=='Series')throw fail('剧集不存在',404);
+            items=rows(ctx,series.libraryId,{type:mode==='seasons'?'Season':'Episode',seriesIds:[series.id]});
+            if(q.SeasonId)items=items.filter(i=>i.seasonId===q.SeasonId);
+        } else if(mode==='resume'||mode==='next') {
+            states=db.userStates(ctx.user.id);
+            const ids=[];
+            for(const [id,s] of states) {
+                if(mode==='resume'?s.position>0&&!s.played:s.played||s.position>0)ids.push(id);
+            }
+            items=ids.length?rows(ctx,libraryId,{ids}):[];
+            if(parent?.catalogId)items=items.filter(i=>parent.kind==='Movie'?i.type==='Movie':i.type!=='Movie');
+            if(mode==='next') {
+                const seriesIds=[...new Set(items.filter(i=>i.type==='Episode').map(i=>i.seriesId))];
+                const next=new Map();
+                const episodes=seriesIds.length?rows(ctx,libraryId,{type:'Episode',seriesIds}):[];
+                for(const ep of episodes.sort((a,b)=>a.parentIndex-b.parentIndex||a.index-b.index)) {
+                    if(!next.has(ep.seriesId)&&!state(ep)?.played)next.set(ep.seriesId,ep);
+                }
+                items=[...next.values()];
+            }
         } else {
             const key=ctx.key+':'+JSON.stringify(Object.fromEntries(Object.entries(q).filter(([k])=>!['StartIndex','Limit','api_key','ApiKey','Fields','EnableUserData','EnableImages'].includes(k)).sort()));
             const start=Number(q.StartIndex||0);
-            if(start===0||!pins.has(key))pins.set(key,items);
+            items=start>0?pins.get(key):undefined;
+            if(!items) {
+                const rootType=parent&&String(q.Recursive).toLowerCase()!=='true'?parent.kind:q.IncludeItemTypes;
+                const type=['Movie','Series'].includes(rootType)?rootType:undefined;
+                items=rows(ctx,libraryId,{type});
+                pins.set(key,items);
+            }
             const availableSources=new Set(ctx.sub.instances.filter(source=>allowed(ctx,source)));
             const availableLibraries=new Set(catalog.catalogs(ctx.sub).map(l=>l.id));
-            items=(pins.get(key)||[]).filter(i=>availableSources.has(i.sourceId)&&availableLibraries.has(i.libraryId));
+            items=items.filter(i=>availableSources.has(i.sourceId)&&availableLibraries.has(i.libraryId));
             if(q.ParentId===db.get('meta','server')) {
                 if(String(q.Recursive).toLowerCase()==='true')items=[...libraries,...items];else items=libraries;
             }else if(q.ParentId) {
@@ -202,11 +233,6 @@ export async function registerEmby(app,{store,content,baseUrl,serveMedia,isNetdi
             }else if(String(q.Recursive).toLowerCase()!=='true'&&!q.IncludeItemTypes&&!q.SearchTerm)items=libraries;
         }
         if(q.SeriesId)items=items.filter(i=>i.seriesId===q.SeriesId);
-        if(request.params.seriesId) {
-            const series=findItem(ctx,request.params.seriesId);if(series.type!=='Series')throw fail('剧集不存在',404);
-            items=rows(ctx).filter(i=>i.seriesId===series.id&&i.type===(mode==='seasons'?'Season':'Episode'));
-            if(q.SeasonId)items=items.filter(i=>i.seasonId===q.SeasonId);
-        }
         if(q.IncludeItemTypes) {
             const types=String(q.IncludeItemTypes).split(',');if(types.some(type=>['CollectionFolder','UserView'].includes(type))&&!q.ParentId)items=[...items.filter(i=>i.type!=='CollectionFolder'),...libraries];
             items=items.filter(i=>types.includes(i.type));
@@ -215,18 +241,22 @@ export async function registerEmby(app,{store,content,baseUrl,serveMedia,isNetdi
         if(q.Ids){const ids=new Set(String(q.Ids).split(',').map(itemAlias));items=items.filter(i=>ids.has(i.id));}
         if(q.SearchTerm)items=items.filter(i=>i.name.toLowerCase().includes(String(q.SearchTerm).toLowerCase()));
         const filters=String(q.Filters||'').split(',');
-        if(filters.includes('IsFavorite')||q.IsFavorite==='true')items=items.filter(i=>db.get('userdata',`${ctx.user.id}:${i.id}`)?.favorite);
-        if(filters.includes('IsPlayed')||q.IsPlayed==='true')items=items.filter(i=>db.get('userdata',`${ctx.user.id}:${i.id}`)?.played);
-        if(filters.includes('IsUnplayed')||q.IsPlayed==='false')items=items.filter(i=>!db.get('userdata',`${ctx.user.id}:${i.id}`)?.played);
-        if(filters.includes('IsResumable'))items=items.filter(i=>{const s=db.get('userdata',`${ctx.user.id}:${i.id}`);return s?.position>0&&!s.played;});
+        if(filters.includes('IsFavorite')||q.IsFavorite==='true')items=items.filter(i=>state(i)?.favorite);
+        if(filters.includes('IsPlayed')||q.IsPlayed==='true')items=items.filter(i=>state(i)?.played);
+        if(filters.includes('IsUnplayed')||q.IsPlayed==='false')items=items.filter(i=>!state(i)?.played);
+        if(filters.includes('IsResumable'))items=items.filter(i=>{const s=state(i);return s?.position>0&&!s.played;});
         const descending=String(q.SortOrder).toLowerCase()==='descending';
         items.sort((a,b)=>{
+            if(mode==='resume'&&!q.SortBy) {
+                const recent=(state(b)?.updated||0)-(state(a)?.updated||0);
+                if(recent)return recent;
+            }
             let order=String(q.SortBy||'').includes('IndexNumber')||['episodes','seasons','next'].includes(mode)?(a.parentIndex||0)-(b.parentIndex||0)||(a.index||0)-(b.index||0):a.name.localeCompare(b.name,'zh');
             order=order||a.id.localeCompare(b.id);return descending?-order:order;
         });
         const start=Number(q.StartIndex||0),limit=Number(q.Limit||100);
         if(!Number.isSafeInteger(start)||start<0||!Number.isSafeInteger(limit)||limit<1||limit>1000)throw fail('分页参数无效');
-        const selected=items.slice(start,start+limit).map(i=>dto(request,ctx,i));
+        const selected=pageDTO(request,ctx,items.slice(start,start+limit),states);
         if(mode==='latest')return selected;
         return {Items:selected,TotalRecordCount:items.length,StartIndex:start};
     };
@@ -238,7 +268,11 @@ export async function registerEmby(app,{store,content,baseUrl,serveMedia,isNetdi
     register('GET','/Shows/:seriesId/Seasons',(r,p,c)=>list(r,p,c,'seasons'));
     register('GET','/Shows/:seriesId/Episodes',(r,p,c)=>list(r,p,c,'episodes'));
     register('GET','/Items/Counts',(_r,_p,c)=>{const items=rows(c);return {MovieCount:items.filter(i=>i.type==='Movie').length,SeriesCount:items.filter(i=>i.type==='Series').length,EpisodeCount:items.filter(i=>i.type==='Episode').length};});
-    for(const route of ['/Items/:itemId/LocalTrailers','/Users/:userId/Items/:itemId/LocalTrailers'])register('GET',route,(request,_reply,ctx)=>{findItem(ctx,request.params.itemId);return [];});
+    for(const extra of ['LocalTrailers','SpecialFeatures']) {
+        for(const route of ['/Items/:itemId/','/Users/:userId/Items/:itemId/']) {
+            register('GET',route+extra,(request,_reply,ctx)=>{findItem(ctx,request.params.itemId);return [];});
+        }
+    }
     register('GET','/Search/Hints',(request,_reply,ctx)=>{
         const value=text(request.query.SearchTerm,'搜索关键词');const hints=rows(ctx).filter(i=>i.name.toLowerCase().includes(value.toLowerCase())).slice(0,100).map(i=>({Id:i.id,Name:i.name,Type:i.type,ItemId:i.id}));return {SearchHints:hints,TotalRecordCount:hints.length};
     });
