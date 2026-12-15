@@ -20,7 +20,7 @@ export class Catalog {
         const selected=this.db.all('libraries').filter(l=>sourceIds.includes(l.sourceId));
         return {sources:sourceIds.length,ready:selected.filter(l=>l.syncedAt).length,preparing:selected.filter(l=>this.pending.has(l.id)).length,failed:selected.filter(l=>l.attemptedAt&&!l.syncedAt&&!this.pending.has(l.id)).length};
     }
-    prepare(request,subscription) {
+    prepare(request,subscription,{sync=true}={}) {
         if(this.closed)throw fail('服务正在关闭',503);
         const sources=subscription.instances.flatMap(id=>{const source=this.store.state.instances.find(i=>i.id===id&&sourceAvailable(this.store.state,i));return source?[source]:[];});
         const libraries=this.db.all('libraries');
@@ -31,6 +31,7 @@ export class Catalog {
                 const library={id:this.db.id(JSON.stringify(['subscription-source',source.id])),sourceId:source.id,name:source.name,kind:'Mixed',automatic:true,category:'',pages:1,maxItems:100,count:0,items:0};
                 this.db.put('libraries',library.id,library);libraries.push(library);selected=[library];
             }
+            if(!sync)continue;
             for(const library of selected) {
                 // Preserve pre-existing explicit catalogs and stable IDs.
                 if(!library.automatic&&library.syncedAt)continue;
@@ -64,7 +65,10 @@ export class Catalog {
         const instance=this.store.state.instances.find(i=>i.id===library.sourceId&&sourceAvailable(this.store.state,i));
         if(!instance)throw fail('源不存在或已停用',409);return this.store.resolve(instance.id);
     }
-    catalogs(subscription) {return this.db.all('libraries').filter(l=>subscription.instances.includes(l.sourceId)&&this.store.state.instances.some(i=>i.id===l.sourceId&&sourceAvailable(this.store.state,i)));}
+    allowed(subscription,library) {
+        return subscription.instances.includes(library.sourceId)&&this.store.state.instances.some(i=>i.id===library.sourceId&&sourceAvailable(this.store.state,i));
+    }
+    catalogs(subscription) {return this.db.all('libraries').filter(l=>this.allowed(subscription,l));}
     projections(library) {
         return library.kind==='Mixed'?['Movie','Series'].map(kind=>({...library,id:this.db.id(JSON.stringify(['source-view',library.id,kind])),catalogId:library.id,kind,name:library.name+(kind==='Movie'?' · 电影':' · 剧集')})):[library];
     }
@@ -104,21 +108,22 @@ export class Catalog {
     locator(sourceId,line,episode) {
         return {flag:line.name,name:episode.name,...(episode.play.startsWith('coketv-netdisk:')?{identity:this.content.identity(episode.play,sourceId)}:{})};
     }
-    async build(request,library,vodId,listing) {
+    async build(request,library,vodId,listing,{transient=false}={}) {
         const {vod:detail,lines}=await this.detail(request,library,vodId);
         // Some sources only include artwork in the listing. Keep the raw
         // reference for this exact ID, never a short-lived web cover ticket.
         const vod=!/^https?:\/\//i.test(detail.vod_pic||'')&&listing
             ? {...detail,vod_pic:listing.vod_pic,vod_pic_fallback:detail.vod_pic_fallback||listing.vod_pic_fallback}
             : detail;
+        if(transient)return this.buildRows(library,vodId,vod,lines,false);
         // Allocate stable IDs in one transaction per work. Individual identity
         // inserts otherwise fsync thousands of times while blocking all HTTP.
         return this.db.transaction(()=>this.buildRows(library,vodId,vod,lines));
     }
-    buildRows(library,vodId,vod,lines) {
+    buildRows(library,vodId,vod,lines,persist=true) {
         const rootKey=JSON.stringify([library.id,library.sourceId,vodId]);
-        const row=(key,type,name,parent,extra={})=>{const item={id:this.db.id(key),type,name:plain(name).slice(0,300),libraryId:library.id,sourceId:library.sourceId,vodId,parentId:parent,overview:plain(vod.vod_content),image:/^https?:\/\//i.test(vod.vod_pic||'')?String(vod.vod_pic):'',...(typeof vod.vod_pic_fallback==='string'&&vod.vod_pic_fallback.length<=1000?{imageFallback:{ref:vod.vod_pic_fallback,name:String(vod.vod_name||''),year:String(vod.vod_year||''),pic:String(vod.vod_pic||'')}}:{}),year:Number(String(vod.vod_year||'').match(/\d{4}/)?.[0])||null,genres:String(vod.vod_class||vod.type_name||'').split(/[,，/]/).filter(Boolean).slice(0,20),...extra};return {...item,etag:digest(JSON.stringify(item))};};
-        const version=(line,e)=>{if(e.version)return {...e.version,name:line.name};const locator=this.locator(library.sourceId,line,e);return {id:this.db.id(JSON.stringify([rootKey,'version',locator.identity||line.name,e.name])),name:line.name,locator,container:(e.name.match(/\.(mp4|mkv|webm|mov|avi|m3u8|ts)$/i)||e.play.match(/\.(mp4|mkv|webm|mov|avi|m3u8|ts)(?:[?#]|$)/i))?.[1]?.toLowerCase()||'mp4'};};
+        const row=(key,type,name,parent,extra={})=>{const item={id:this.db.id(key,persist),type,name:plain(name).slice(0,300),libraryId:library.id,sourceId:library.sourceId,vodId,parentId:parent,overview:plain(vod.vod_content),image:/^https?:\/\//i.test(vod.vod_pic||'')?String(vod.vod_pic):'',...(typeof vod.vod_pic_fallback==='string'&&vod.vod_pic_fallback.length<=1000?{imageFallback:{ref:vod.vod_pic_fallback,name:String(vod.vod_name||''),year:String(vod.vod_year||''),pic:String(vod.vod_pic||'')}}:{}),year:Number(String(vod.vod_year||'').match(/\d{4}/)?.[0])||null,genres:String(vod.vod_class||vod.type_name||'').split(/[,，/]/).filter(Boolean).slice(0,20),...extra};return {...item,etag:digest(JSON.stringify(item))};};
+        const version=(line,e)=>{if(e.version)return {...e.version,name:line.name};const locator=this.locator(library.sourceId,line,e);return {id:this.db.id(JSON.stringify([rootKey,'version',locator.identity||line.name,e.name]),persist),name:line.name,locator,container:(e.name.match(/\.(mp4|mkv|webm|mov|avi|m3u8|ts)$/i)||e.play.match(/\.(mp4|mkv|webm|mov|avi|m3u8|ts)(?:[?#]|$)/i))?.[1]?.toLowerCase()||'mp4'};};
         const result=[];
         const classification=String(vod.type_name||vod.vod_type||'');
         const episodes=lines[0].episodes,numbers=episodes.map(e=>episodeNumber(e.name));

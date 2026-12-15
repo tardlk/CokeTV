@@ -5,6 +5,7 @@ import {LRUCache} from 'lru-cache';
 import {EmbyStore} from './store.js';
 import {createLibraryCovers} from './artwork.js';
 import {Catalog} from './catalog.js';
+import {EmbySearch,relevance} from './search.js';
 import {fail,text,digest,suppliedToken,clientInfo,userDTO} from './auth.js';
 import {itemDTO,sourceDTO} from './dto.js';
 import {createPlaybackSessions} from '../playback.js';
@@ -29,6 +30,7 @@ function normalizeQuery(query) {
 
 export async function registerEmby(app,{store,content,baseUrl,serveMedia,isNetdiskCurrent,targetGuard}) {
     const db=await new EmbyStore(store).init(),catalog=new Catalog(db,store,content);
+    const search=new EmbySearch(catalog);
     const mediaSessions=createPlaybackSessions();
     const pins=new LRUCache({max:64,maxSize:32*1024*1024,ttl:2*60000,sizeCalculation:rows=>Math.max(1,Buffer.byteLength(JSON.stringify(rows)))});
     const rates=new Map();
@@ -58,11 +60,23 @@ export async function registerEmby(app,{store,content,baseUrl,serveMedia,isNetdi
         return {user,sub,session,key,token};
     };
     const allowed=(ctx,source)=>ctx.sub.instances.includes(source)&&store.state.instances.some(i=>i.id===source&&i.enabled);
-    const rows=(ctx,libraryId,options)=>catalog.items(ctx.user,ctx.sub,libraryId,options);
+    const merge=(items,extra)=>{
+        const seen=new Set(items.map(i=>i.id)),result=[...items];
+        for(const item of extra)if(!seen.has(item.id)){seen.add(item.id);result.push(item);}
+        return result;
+    };
+    const rows=(ctx,libraryId,options={})=>{
+        const items=catalog.items(ctx.user,ctx.sub,libraryId,options);
+        const {seriesIds,ids,type}=options;
+        if(!seriesIds&&!ids)return items;
+        const extra=seriesIds?seriesIds.flatMap(id=>search.work(ctx,id)?.filter(i=>i.seriesId===id)||[])
+            :ids.map(id=>search.item(ctx,id)).filter(Boolean);
+        return merge(items,extra.filter(i=>(!libraryId||i.libraryId===libraryId)&&(!type||i.type===type)));
+    };
     const itemAlias=itemId=>db.get('aliases',itemId)?.itemId||itemId;
     const findItem=(ctx,itemId)=>{
         itemId=itemAlias(itemId);
-        const item=catalog.item(ctx.sub,itemId);
+        const item=catalog.item(ctx.sub,itemId)||search.item(ctx,itemId);
         if(item)return item;
         const library=catalog.libraries(ctx.user,ctx.sub).find(l=>l.id===itemId);
         if(!library)throw fail('条目不存在或不在观看范围内',404);
@@ -152,8 +166,22 @@ export async function registerEmby(app,{store,content,baseUrl,serveMedia,isNetdi
             if(!media)rate(request,'request',1200);
             await db.open();
             let ctx=publicRoute?null:authenticate(request);
-            if(ctx&&['/Items','/Users/:userId/Items','/Search/Hints','/Users/:userId/Items/Latest'].includes(url)){await catalog.ready(request,ctx.sub);ctx=authenticate(request);}
-            else if(ctx&&['/Users/:userId/Views','/Library/MediaFolders','/Library/VirtualFolders','/Items/Counts','/Users/:userId/Items/Resume','/Shows/NextUp'].includes(url))catalog.prepare(request,ctx.sub);
+            const q=request.query,listing=['/Items','/Users/:userId/Items'].includes(url);
+            if(ctx&&(url==='/Search/Hints'||listing&&q.SearchTerm)) {
+                q.SearchTerm=text(q.SearchTerm,'搜索关键词');
+                catalog.prepare(request,ctx.sub,{sync:false});
+                const hits=await search.search(request,ctx);
+                ctx={...authenticate(request),hits};
+            } else if(ctx&&(listing||url==='/Users/:userId/Items/Latest')) {
+                if(!search.work(ctx,q.SeriesId||q.ParentId)&&!q.Ids)await catalog.ready(request,ctx.sub);
+                ctx=authenticate(request);
+            } else if(ctx&&['/Users/:userId/Views','/Library/MediaFolders','/Library/VirtualFolders','/Items/Counts','/Users/:userId/Items/Resume','/Shows/NextUp'].includes(url))catalog.prepare(request,ctx.sub);
+            const openId=request.params.seriesId||(listing&&(q.SeriesId||q.ParentId))||
+                (url.endsWith('/:itemId')||url.endsWith('/PlaybackInfo')||url.startsWith('/Videos/')?request.params.itemId:null);
+            if(ctx&&openId&&search.item(ctx,openId)) {
+                await search.open(request,ctx,openId);
+                ctx={...ctx,...authenticate(request)};
+            }
             return handler(request,reply,ctx);
         }});
     };
@@ -221,18 +249,22 @@ export async function registerEmby(app,{store,content,baseUrl,serveMedia,isNetdi
             if(!items) {
                 const rootType=parent&&String(q.Recursive).toLowerCase()!=='true'?parent.kind:q.IncludeItemTypes;
                 const type=['Movie','Series'].includes(rootType)?rootType:undefined;
-                items=rows(ctx,libraryId,{type});
+                const ids=q.Ids?String(q.Ids).split(',').map(itemAlias):undefined;
+                items=rows(ctx,libraryId,{type,ids});
+                const work=search.work(ctx,q.SeriesId||q.ParentId);
+                if(work)items=merge(items,work);
+                if(ctx.hits)items=merge(items,ctx.hits);
                 pins.set(key,items);
             }
             const availableSources=new Set(ctx.sub.instances.filter(source=>allowed(ctx,source)));
             const availableLibraries=new Set(catalog.catalogs(ctx.sub).map(l=>l.id));
             items=items.filter(i=>availableSources.has(i.sourceId)&&availableLibraries.has(i.libraryId));
             if(q.ParentId===db.get('meta','server')) {
-                if(String(q.Recursive).toLowerCase()==='true')items=[...libraries,...items];else items=libraries;
+                if(q.SearchTerm||String(q.Recursive).toLowerCase()==='true')items=[...libraries,...items];else items=libraries;
             }else if(q.ParentId) {
                 const descendants=new Set([q.ParentId]);if(String(q.Recursive).toLowerCase()==='true')for(let pass=0;pass<4;pass++)for(const i of items)if(descendants.has(i.parentId))descendants.add(i.id);
                 items=items.filter(i=>descendants.has(i.parentId));
-            }else if(String(q.Recursive).toLowerCase()!=='true'&&!q.IncludeItemTypes&&!q.SearchTerm)items=libraries;
+            }else if(String(q.Recursive).toLowerCase()!=='true'&&!q.IncludeItemTypes&&!q.SearchTerm&&!q.Ids&&!q.SeriesId)items=libraries;
         }
         if(q.SeriesId)items=items.filter(i=>i.seriesId===q.SeriesId);
         if(q.IncludeItemTypes) {
@@ -241,7 +273,9 @@ export async function registerEmby(app,{store,content,baseUrl,serveMedia,isNetdi
         }
         if(q.ExcludeItemTypes)items=items.filter(i=>!String(q.ExcludeItemTypes).split(',').includes(i.type));
         if(q.Ids){const ids=new Set(String(q.Ids).split(',').map(itemAlias));items=items.filter(i=>ids.has(i.id));}
-        if(q.SearchTerm)items=items.filter(i=>i.name.toLowerCase().includes(String(q.SearchTerm).toLowerCase()));
+        const term=String(q.SearchTerm||'').toLowerCase();
+        if(term)items=items.filter(i=>i.name.toLowerCase().includes(term));
+        const ranks=term&&!q.SortBy?new Map(items.map(i=>[i.id,relevance(i.name,term)])):null;
         const filters=String(q.Filters||'').split(',');
         if(filters.includes('IsFavorite')||q.IsFavorite==='true')items=items.filter(i=>state(i)?.favorite);
         if(filters.includes('IsPlayed')||q.IsPlayed==='true')items=items.filter(i=>state(i)?.played);
@@ -249,6 +283,7 @@ export async function registerEmby(app,{store,content,baseUrl,serveMedia,isNetdi
         if(filters.includes('IsResumable'))items=items.filter(i=>{const s=state(i);return s?.position>0&&!s.played;});
         const descending=String(q.SortOrder).toLowerCase()==='descending';
         items.sort((a,b)=>{
+            if(ranks&&ranks.get(a.id)!==ranks.get(b.id))return ranks.get(a.id)-ranks.get(b.id);
             if(mode==='resume'&&!q.SortBy) {
                 const recent=(state(b)?.updated||0)-(state(a)?.updated||0);
                 if(recent)return recent;
@@ -258,7 +293,13 @@ export async function registerEmby(app,{store,content,baseUrl,serveMedia,isNetdi
         });
         const start=Number(q.StartIndex||0),limit=Number(q.Limit||100);
         if(!Number.isSafeInteger(start)||start<0||!Number.isSafeInteger(limit)||limit<1||limit>1000)throw fail('分页参数无效');
-        const selected=pageDTO(request,ctx,items.slice(start,start+limit),states);
+        const page=items.slice(start,start+limit);
+        if(mode==='hints')return {SearchHints:page.map(i=>({Id:i.id,Name:i.name,Type:i.type,ItemId:i.id})),TotalRecordCount:items.length};
+        const selected=pageDTO(request,ctx,page,states);
+        if(term)for(const [index,item] of page.entries()) {
+            const source=store.state.instances.find(i=>i.id===item.sourceId);
+            if(source)selected[index].Tags=[source.name];
+        }
         if(mode==='latest')return selected;
         return {Items:selected,TotalRecordCount:items.length,StartIndex:start};
     };
@@ -275,9 +316,7 @@ export async function registerEmby(app,{store,content,baseUrl,serveMedia,isNetdi
             register('GET',route+extra,(request,_reply,ctx)=>{findItem(ctx,request.params.itemId);return [];});
         }
     }
-    register('GET','/Search/Hints',(request,_reply,ctx)=>{
-        const value=text(request.query.SearchTerm,'搜索关键词');const hints=rows(ctx).filter(i=>i.name.toLowerCase().includes(value.toLowerCase())).slice(0,100).map(i=>({Id:i.id,Name:i.name,Type:i.type,ItemId:i.id}));return {SearchHints:hints,TotalRecordCount:hints.length};
-    });
+    register('GET','/Search/Hints',(r,p,c)=>list(r,p,c,'hints'));
     register(['GET','HEAD'],'/Items/:itemId/Images/:imageType',async(request,reply,ctx)=>{
         const item=findItem(ctx,request.params.itemId);
         if(request.params.imageType.toLowerCase()!=='primary')throw fail('图片不存在',404);

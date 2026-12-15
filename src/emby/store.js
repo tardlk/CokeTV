@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {randomUUID} from 'node:crypto';
+import {digest} from './auth.js';
 
 const require = createRequire(import.meta.url);
 export class EmbyStore {
@@ -72,7 +73,15 @@ export class EmbyStore {
     }
     remove(namespace,id) {if(!this.db)return;const previous=this.db.get('SELECT length(CAST(body AS BLOB)) AS bytes FROM records WHERE namespace=? AND id=?',[namespace,id])?.bytes||0;this.db.run('DELETE FROM records WHERE namespace=? AND id=?',[namespace,id]);this.bytes-=previous;}
     transaction(fn) {this.db.exec('BEGIN IMMEDIATE');const bytes=this.bytes;try{const value=fn();this.db.exec('COMMIT');return value;}catch(error){this.db.exec('ROLLBACK');this.bytes=bytes;throw error;}}
-    id(key) {let value=this.get('identity',key);if(!value){value=randomUUID().replaceAll('-','');this.put('identity',key,value);}return value;}
+    // A search preview and a later catalog sync must agree without persisting
+    // a new record for every hit. Keep all IDs issued by previous versions.
+    id(key,persist=true) {
+        const previous=this.get('identity',key);
+        if(previous)return previous;
+        const value=digest(JSON.stringify([this.get('meta','server'),key])).slice(0,32);
+        if(persist)this.put('identity',key,value);
+        return value;
+    }
     // Consistent copy for backups: VACUUM INTO writes a compact database
     // without the torn-file risk of copying an open SQLite file.
     async backupTo(target) {

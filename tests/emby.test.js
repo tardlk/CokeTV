@@ -558,3 +558,119 @@ for(const [provider,kind] of [['guangya','Movie'],['115','Series']]) {
         assert.equal(played.length,3);
     });
 }
+
+test('Emby 按需搜索合并推荐和源结果，点击才取详情，分集、版本与播放可用',async t=>{
+    const f=await fixture(t),run=f.app.runner.run;
+    f.source.searchable=true;
+    let queries=0,details=0;
+    f.app.runner.run=async(...args)=>{
+        const q=args[1];
+        if(q.wd){
+            queries++;
+            assert.equal(q.wd,'老友记');assert.equal(String(q.pg),'1');
+            return {list:[
+                {vod_id:'one',vod_name:'古宅老友记',type_name:'剧集'},
+                {vod_id:'first',vod_name:'老友记 第一季',vod_remarks:'24集全'},
+                {vod_id:'first',vod_name:'老友记 第一季',vod_remarks:'24集全'},
+                {vod_id:'special',vod_name:'老友记',type_name:'电影'},
+                {vod_id:'unrelated',vod_name:'其他影视'}
+            ]};
+        }
+        const result=await run(...args);
+        if(q.ac==='detail') {
+            if(q.ids==='one')result.list[0].vod_name='古宅老友记';
+            if(q.ids==='first'){details++;result.list[0].vod_name='老友记 第一季';}
+            if(q.ids==='special')Object.assign(result.list[0],{vod_name:'老友记',type_name:'电影'});
+        }
+        return result;
+    };
+    const login=(await f.app.inject({method:'POST',url:'/Users/AuthenticateByName',payload:{Username:'coke',Pw:'subscription-secret'}})).json();
+    const headers={'x-emby-token':login.AccessToken};
+    const get=async(url,status=200)=>{
+        const r=await f.app.inject({url,headers});
+        assert.equal(r.statusCode,status);
+        if(status===200)return r.json();
+    };
+    const root='/Users/'+login.User.Id+'/Items',term=encodeURIComponent('老友记');
+    const catalog=await get(root+'?Recursive=true&IncludeItemTypes=Series');
+    const old=catalog.Items.find(i=>i.Name==='古宅老友记');
+    const url=root+'?searchTerm='+term+'&recursive=true&includeItemTypes=Series';
+    const [hints,series]=await Promise.all([get('/emby/Search/Hints?SearchTerm='+term),get(url+'&limit=1')]);
+    assert.deepEqual(hints.SearchHints.map(i=>i.Name),['老友记','老友记 第一季','古宅老友记']);
+    assert.equal(series.TotalRecordCount,2);
+    const first=series.Items[0];
+    assert.equal(first.Id,hints.SearchHints[1].ItemId);
+    assert.deepEqual(first.Tags,[f.source.name]);
+    assert.equal((await get(url+'&StartIndex=1&Limit=1')).Items[0].Id,old.Id);
+    assert.equal((await get('/Items?parentId='+old.ParentId+'&searchTerm='+term)).TotalRecordCount,2);
+    assert.equal((await get('/Items?Ids='+first.Id)).Items[0].Name,'老友记 第一季');
+    assert.equal((await f.app.inject({url:'/Items/'+first.Id+'/Images/Primary',headers})).statusCode,200);
+    assert.equal(queries,1);assert.equal(details,0);
+    const [info,seasons]=await Promise.all([get(root+'/'+first.Id),get('/Shows/'+first.Id+'/Seasons')]);
+    assert.equal(info.Type,'Series');assert.equal(seasons.TotalRecordCount,1);assert.equal(details,1);
+    const season=seasons.Items[0],episodes=await get('/Shows/'+first.Id+'/Episodes?SeasonId='+season.Id);
+    assert.equal(episodes.TotalRecordCount,2);
+    assert.equal((await get('/Items?ParentId='+season.Id)).TotalRecordCount,2);
+    const ep=episodes.Items[0];
+    const play=await get('/Items/'+ep.Id+'/PlaybackInfo');
+    assert.equal(play.MediaSources.length,2);
+    await get('/Videos/'+ep.Id+'/stream?MediaSourceId='+play.MediaSources[1].Id,302);
+    const movie=hints.SearchHints[0].ItemId;
+    assert.equal((await get('/Items/'+movie+'/PlaybackInfo')).MediaSources.length,4);
+    assert.equal((await get(root+'?Recursive=true&IncludeItemTypes=Series')).TotalRecordCount,2);
+    assert.equal((await get(root+'/Latest?IncludeItemTypes=Movie')).length,0);
+    f.app.store.state.subscriptions.push({id:'other-viewer',token:'second-secret',enabled:true,instances:[f.source.id]});
+    const other=(await f.app.inject({method:'POST',url:'/Users/AuthenticateByName',payload:{Username:'coke',Pw:'second-secret'}})).json();
+    const otherHeaders={'x-emby-token':other.AccessToken};
+    assert.equal((await f.app.inject({url:'/Items/'+first.Id,headers:otherHeaders})).statusCode,404);
+    assert.equal((await f.app.inject({url:'/Items/'+ep.Id,headers:otherHeaders})).statusCode,404);
+    f.app.store.state.subscriptions.find(s=>s.id==='viewer-sub').instances=[];
+    await get('/Items/'+first.Id,404);
+    await get('/Items/'+ep.Id+'/PlaybackInfo',404);
+    assert.equal((await get(url)).TotalRecordCount,0);
+});
+
+test('Emby 搜索仅请求订阅内可搜索的自动源，单源失败不影响其他源，停用后旧命中失效',async t=>{
+    const f=await fixture(t);
+    f.source.searchable=true;
+    const sub=f.app.store.state.subscriptions.find(s=>s.id==='viewer-sub');
+    for(const [id,props]of Object.entries({other:{},bad:{},nav:{navigation:true},off:{enabled:false},browse:{searchable:false}})){
+        f.app.store.state.instances.push({...f.source,id,name:id,...props});
+        if(id!=='other')sub.instances.push(id);
+    }
+    const ids=[];
+    f.app.runner.run=async(source,q)=>{
+        assert.equal(q.wd,'测试');
+        ids.push(source.instanceId);
+        if(source.instanceId==='bad')throw Error('测试源失败');
+        return {list:[{vod_id:'match',vod_name:'测试片名'}]};
+    };
+    const login=(await f.app.inject({method:'POST',url:'/Users/AuthenticateByName',payload:{Username:'coke',Pw:'subscription-secret'}})).json();
+    const headers={'x-emby-token':login.AccessToken};
+    const url='/Items?SearchTerm='+encodeURIComponent('测试');
+    const query=async path=>(await f.app.inject({headers,url:path})).json();
+    assert.equal((await query(url+'&IncludeItemTypes=Person')).TotalRecordCount,0);
+    assert.equal((await query(url+'&ParentId=unknown')).TotalRecordCount,0);
+    assert.equal(ids.length,0);
+    const hits=await query(url);
+    assert.deepEqual(ids.sort(),[f.source.id,'bad'].sort());
+    assert.equal(hits.TotalRecordCount,1);
+    f.source.enabled=false;
+    assert.equal((await f.app.inject({headers,url:'/Items/'+hits.Items[0].Id})).statusCode,404);
+    assert.equal((await query(url)).TotalRecordCount,0);
+});
+
+test('Emby 搜索按片名与季数排序，搜索期间凭据重置会撤销响应',async t=>{
+    const f=await fixture(t);
+    f.source.searchable=true;
+    const sub=f.app.store.state.subscriptions.find(s=>s.id==='viewer-sub');
+    const titles=['其他测试剧','测试剧 第十一季','测试剧 第二季','测试剧','测试剧: 第1季','测试剧 S10','测试剧特别篇'];
+    f.app.runner.run=async(_source,q)=>{
+        if(q.wd==='重置')sub.token='rotated';
+        return {list:titles.map((vod_name,vod_id)=>({vod_id,vod_name}))};
+    };
+    const login=(await f.app.inject({method:'POST',url:'/Users/AuthenticateByName',payload:{Username:'coke',Pw:'subscription-secret'}})).json();
+    const request=term=>f.app.inject({url:'/Search/Hints?searchTerm='+encodeURIComponent(term),headers:{'x-emby-token':login.AccessToken}});
+    assert.deepEqual((await request('测试剧')).json().SearchHints.map(i=>i.Name),[3,4,2,5,1,6,0].map(i=>titles[i]));
+    assert.equal((await request('重置')).statusCode,401);
+});
