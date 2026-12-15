@@ -169,3 +169,19 @@ test('内部HTTP助手调用方断开时终止上游连接，不留下继续等�
  const cancelled=assert.rejects(request,{name:'AbortError'});await entered;controller.abort();await cancelled;
  let timer;try{await Promise.race([ended,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('上游连接未取消')),1000);})]);}finally{clearTimeout(timer);}
 });
+
+test('Emby 普通原图超时后返回片名卡，公开候选不复用目录出口和缓存',async t=>{
+ const catalogGuard=async()=>[],guards=[];
+ const f=await fixture(t,{settings:{catalogTimeout:35,catalogGuard},request:async(o,guard)=>{
+  guards.push(guard);
+  if(guard===catalogGuard)await new Promise((_,reject)=>o.signal.addEventListener('abort',()=>reject(o.signal.reason),{once:true}));
+  return {status:200,data:png};
+ }});
+ const r=reply();
+ await f.service.serveItem(context,r,f.resolved,{...item,vod_pic_fallback:undefined});
+ assert.equal(f.calls[0].signal.aborted,true);assert.equal(guards[0],catalogGuard);
+ assert.equal(r.mime,'image/jpeg');assert.notDeepEqual(r.bytes,defaultPoster.bytes);
+ assert.equal(f.lookups.length,0);
+ const web=await f.serve();assert.deepEqual(web.bytes,png);
+ assert.notEqual(guards[1],catalogGuard);assert.equal(f.calls.length,2);
+});

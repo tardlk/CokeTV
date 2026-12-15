@@ -104,15 +104,20 @@ export class Catalog {
     locator(sourceId,line,episode) {
         return {flag:line.name,name:episode.name,...(episode.play.startsWith('coketv-netdisk:')?{identity:this.content.identity(episode.play,sourceId)}:{})};
     }
-    async build(request,library,vodId) {
-        const {vod,lines}=await this.detail(request,library,vodId);
+    async build(request,library,vodId,listing) {
+        const {vod:detail,lines}=await this.detail(request,library,vodId);
+        // Some sources only include artwork in the listing. Keep the raw
+        // reference for this exact ID, never a short-lived web cover ticket.
+        const vod=!/^https?:\/\//i.test(detail.vod_pic||'')&&listing
+            ? {...detail,vod_pic:listing.vod_pic,vod_pic_fallback:detail.vod_pic_fallback||listing.vod_pic_fallback}
+            : detail;
         // Allocate stable IDs in one transaction per work. Individual identity
         // inserts otherwise fsync thousands of times while blocking all HTTP.
         return this.db.transaction(()=>this.buildRows(library,vodId,vod,lines));
     }
     buildRows(library,vodId,vod,lines) {
         const rootKey=JSON.stringify([library.id,library.sourceId,vodId]);
-        const row=(key,type,name,parent,extra={})=>{const item={id:this.db.id(key),type,name:plain(name).slice(0,300),libraryId:library.id,sourceId:library.sourceId,vodId,parentId:parent,overview:plain(vod.vod_content),image:/^https?:\/\//i.test(vod.vod_pic||'')?String(vod.vod_pic).split('@Referer=')[0]:'',...(typeof vod.vod_pic_fallback==='string'&&vod.vod_pic_fallback.length<=1000?{imageFallback:{ref:vod.vod_pic_fallback,name:String(vod.vod_name||''),year:String(vod.vod_year||''),pic:String(vod.vod_pic||'')}}:{}),year:Number(String(vod.vod_year||'').match(/\d{4}/)?.[0])||null,genres:String(vod.vod_class||vod.type_name||'').split(/[,，/]/).filter(Boolean).slice(0,20),...extra};return {...item,etag:digest(JSON.stringify(item))};};
+        const row=(key,type,name,parent,extra={})=>{const item={id:this.db.id(key),type,name:plain(name).slice(0,300),libraryId:library.id,sourceId:library.sourceId,vodId,parentId:parent,overview:plain(vod.vod_content),image:/^https?:\/\//i.test(vod.vod_pic||'')?String(vod.vod_pic):'',...(typeof vod.vod_pic_fallback==='string'&&vod.vod_pic_fallback.length<=1000?{imageFallback:{ref:vod.vod_pic_fallback,name:String(vod.vod_name||''),year:String(vod.vod_year||''),pic:String(vod.vod_pic||'')}}:{}),year:Number(String(vod.vod_year||'').match(/\d{4}/)?.[0])||null,genres:String(vod.vod_class||vod.type_name||'').split(/[,，/]/).filter(Boolean).slice(0,20),...extra};return {...item,etag:digest(JSON.stringify(item))};};
         const version=(line,e)=>{if(e.version)return {...e.version,name:line.name};const locator=this.locator(library.sourceId,line,e);return {id:this.db.id(JSON.stringify([rootKey,'version',locator.identity||line.name,e.name])),name:line.name,locator,container:(e.name.match(/\.(mp4|mkv|webm|mov|avi|m3u8|ts)$/i)||e.play.match(/\.(mp4|mkv|webm|mov|avi|m3u8|ts)(?:[?#]|$)/i))?.[1]?.toLowerCase()||'mp4'};};
         const result=[];
         const classification=String(vod.type_name||vod.vod_type||'');
@@ -224,14 +229,20 @@ export class Catalog {
             if(this.closed||job.cancelled){job.status='cancelled';return;}
             job.status='running';
             try {
-                const resolved=this.source(library),ids=[];
+                const resolved=this.source(library),ids=[],artwork=new Map();
                 if(vodId)ids.push(vodId);
                 else for(let page=1;page<=library.pages;page++) {
                     if(this.closed||job.cancelled)break;
                     const q=library.category?{ac:'list',t:library.category,pg:String(page)}:{};
-                    let data=object(await this.content.query(request,resolved,q));
-                    if(library.automatic&&!data.list?.length&&data.class?.[0]?.type_id!==undefined)data=object(await this.content.query(request,resolved,{ac:'list',t:String(data.class[0].type_id),pg:'1'}));
-                    for(const item of data.list||[])if(item.vod_id!==undefined&&!ids.includes(String(item.vod_id)))ids.push(text(String(item.vod_id),'影片ID',10000));
+                    let data=object(await this.content.query(request,resolved,q,undefined,{rawImages:true}));
+                    if(library.automatic&&!data.list?.length&&data.class?.[0]?.type_id!==undefined)data=object(await this.content.query(request,resolved,{ac:'list',t:String(data.class[0].type_id),pg:'1'},undefined,{rawImages:true}));
+                    for(const item of data.list||[]) {
+                        if(item.vod_id===undefined||ids.includes(String(item.vod_id)))continue;
+                        const id=text(String(item.vod_id),'影片ID',10000);
+                        ids.push(id);
+                        if(item.vod_pic||item.vod_pic_fallback)artwork.set(id,{vod_pic:item.vod_pic,vod_pic_fallback:item.vod_pic_fallback});
+                        if(ids.length>=library.maxItems)break;
+                    }
                     if(!library.category||ids.length>=library.maxItems||!(data.list?.length))break;
                 }
                 const selected=ids.slice(0,library.automatic?Math.min(20,library.maxItems):library.maxItems);job.discovered=selected.length;
@@ -248,7 +259,7 @@ export class Catalog {
                 for(const id of selected) {
                     if(this.closed||job.cancelled)break;
                     try {
-                        const rows=await this.build(request,library,id);
+                        const rows=await this.build(request,library,id,artwork.get(id));
                         if(automatic&&!fits([...next.filter(i=>i.vodId!==id),...rows])) {
                             job.errors.push({vodId:id,message:'目录容量不足，已跳过此作品并保留观看记录'});continue;
                         }

@@ -460,7 +460,7 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
     };
     app.get('/watch/sources/:id', watchHandler);
     app.get('/admin/watch/:id', watchHandler);
-    const covers = createSourceCovers({store,runner,playback,contextFor,guard:publicTargetGuard,request:coverRequest});
+    const covers = createSourceCovers({store,runner,playback,contextFor,guard:publicTargetGuard,catalogGuard:trustedTargetGuard,request:coverRequest});
     app.addHook('onClose',async()=>covers.close());
     app.route({method:['GET','HEAD'],url:'/watch/covers/:ticket',handler:(request,reply)=>covers.serve(request,reply)});
     const content = createContent({store, runner, netdisk, contextFor, baseUrl, playback, activity, executor, covers});

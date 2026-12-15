@@ -3,6 +3,7 @@ import path from 'node:path';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {LRUCache} from 'lru-cache';
 import {EmbyStore} from './store.js';
+import {createLibraryCovers} from './artwork.js';
 import {Catalog} from './catalog.js';
 import {fail,text,digest,suppliedToken,clientInfo,userDTO} from './auth.js';
 import {itemDTO,sourceDTO} from './dto.js';
@@ -78,6 +79,7 @@ export async function registerEmby(app,{store,content,baseUrl,serveMedia,isNetdi
         states??=db.userStates(ctx.user.id,items.map(item=>item.id));
         return items.map(item=>itemDTO(item,options,states.get(item.id)));
     };
+    const libraryCover=createLibraryCovers();
     const libraryDTO=l=>({id:l.id,name:l.name,type:'CollectionFolder',kind:l.kind,parentId:db.get('meta','server')});
     // /admin/emby* 与其他 /admin/* 一样，由 server.js 的全局 preHandler 统一做跨站来源校验，
     // 这里不再保留重复实现。公开的 /emby/*、/System/* 路由不在 /admin/ 前缀下，
@@ -277,13 +279,17 @@ export async function registerEmby(app,{store,content,baseUrl,serveMedia,isNetdi
         const value=text(request.query.SearchTerm,'搜索关键词');const hints=rows(ctx).filter(i=>i.name.toLowerCase().includes(value.toLowerCase())).slice(0,100).map(i=>({Id:i.id,Name:i.name,Type:i.type,ItemId:i.id}));return {SearchHints:hints,TotalRecordCount:hints.length};
     });
     register(['GET','HEAD'],'/Items/:itemId/Images/:imageType',async(request,reply,ctx)=>{
-        const item=findItem(ctx,request.params.itemId);if(request.params.imageType.toLowerCase()!=='primary'||!item.image&&!item.imageFallback)throw fail('图片不存在',404);
-        if(item.imageFallback) {
-            const resolved=catalog.source({sourceId:item.sourceId}),meta=item.imageFallback;
-            return content.cover(request,reply,resolved,{vod_id:item.vodId,vod_name:meta.name,vod_year:meta.year,vod_pic:meta.pic,vod_pic_fallback:meta.ref});
+        const item=findItem(ctx,request.params.itemId);
+        if(request.params.imageType.toLowerCase()!=='primary')throw fail('图片不存在',404);
+        if(item.type==='CollectionFolder') {
+            const image=await libraryCover(item);
+            return reply.header('Cache-Control','private, max-age=3600').type(image.type).send(image.bytes);
         }
-        await targetGuard(new URL(item.image));
-        return serveMedia(request,reply,item.image,{},undefined,undefined,undefined,targetGuard);
+        const resolved=catalog.source(item),meta=item.imageFallback;
+        return content.cover(request,reply,resolved,{
+            vod_id:item.vodId,vod_name:meta?.name||item.seriesName||item.name,vod_year:meta?.year||item.year,
+            vod_pic:meta?.pic||item.image,vod_pic_fallback:meta?.ref,
+        });
     });
     const playInfo=(request,_reply,ctx)=>{
         if(request.body?.UserId&&request.body.UserId!==ctx.user.id)throw fail('不能访问其他订阅的观看记录',403);

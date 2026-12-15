@@ -1,5 +1,7 @@
 import {ruleFixture} from './helpers/drpy3-fixture.js';
 import {test} from 'node:test';
+import {loadImage} from '@napi-rs/canvas';
+import {defaultPoster} from '../src/poster-image.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -8,9 +10,9 @@ import http from 'node:http';
 import {createApp} from '../src/server.js';
 import {EmbyStore} from '../src/emby/store.js';
 
-async function fixture(t) {
+async function fixture(t,coverRequest) {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'coketv-emby-'));
-    let app = await createApp({directory, seed: false});
+    let app = await createApp({directory, seed: false,coverRequest});
     t.after(async () => {await app.close(); await fs.rm(directory, {recursive: true, force: true});});
     const password = 'admin-emby-fixture';
     await app.inject({method:'POST', url:'/admin/access/setup', payload:{password, confirmPassword:password}});
@@ -422,4 +424,82 @@ test('Infuse 混合媒体库投影、最近观看顺序和用户进度在重启�
     assert.equal((await call('/Users/'+second.User.Id+'/Items/Resume',second)).TotalRecordCount,0);
     assert.equal((await call('/Shows/NextUp',second)).TotalRecordCount,0);
     assert.equal((await call('/Items/'+movie.Id,second)).UserData.PlaybackPositionTicks,0);
+});
+
+test('Infuse 媒体库封面按名称和类别生成，保留鉴权和缓存更新',async t=>{
+    const f=await fixture(t),p=await provision(f);
+    const views=async()=> (await f.app.inject({url:'/emby/Users/'+p.user.id+'/Views',headers:p.headers})).json().Items;
+    const [folder]=await views();
+    assert.equal(folder.PrimaryImageAspectRatio,16/9);
+    assert.ok(folder.ImageTags.Primary);
+    const url='/emby/Items/'+folder.Id+'/Images/Primary?maxWidth=400&tag='+folder.ImageTags.Primary;
+    const get=async()=>f.app.inject({url,headers:p.headers});
+    const first=await get(),image=await loadImage(first.rawPayload);
+    assert.equal(first.statusCode,200);assert.equal(image.width/image.height,16/9);
+    assert.deepEqual((await get()).rawPayload,first.rawPayload);
+    assert.equal((await f.app.inject({url})).statusCode,401);
+    assert.equal((await f.app.inject({url:url.replace('Primary','Backdrop'),headers:p.headers})).statusCode,404);
+    await f.admin('/libraries/'+folder.Id,{name:'改名后的片库'},'PUT');
+    const [renamed]=await views();
+    assert.equal(renamed.Id,folder.Id);
+    assert.notEqual(renamed.ImageTags.Primary,folder.ImageTags.Primary);
+    assert.notEqual(renamed.Etag,folder.Etag);
+    assert.notDeepEqual((await get()).rawPayload,first.rawPayload);
+    f.app.store.state.subscriptions.find(s=>s.id==='viewer-sub').instances=[];
+    assert.equal((await get()).statusCode,404);
+});
+
+test('Emby 普通海报按需取列表原图，保留来源头，按字节识别，故障和空图生成片名卡',async t=>{
+    const calls=[],upstream='https://images.invalid/';
+    const f=await fixture(t,async options=>{
+        calls.push(options);
+        if(options.url.endsWith('reset'))throw Error('read ECONNRESET');
+        if(options.url.endsWith('bad'))return {status:200,data:Buffer.from('<html>error</html>')};
+        return {status:200,data:defaultPoster.bytes,headers:{'content-type':'application/octet-stream'}};
+    });
+    const ids=['good','reset','bad','missing'];
+    let actions=0,revision='first';
+    f.app.runner.run=async(_s,q)=>{
+        if(q.action){actions++;return {};}
+        if(q.ac==='detail')return {list:[{vod_name:'测试影片 '+q.ids,vod_id:q.ids,
+            vod_pic:['reset','bad'].includes(q.ids)?upstream+q.ids:'',
+            vod_play_from:'线路',vod_play_url:'正片$https://example.invalid/a.mp4'}]};
+        return {list:ids.map(id=>({vod_id:id,vod_pic:id==='good'?upstream+revision+'@Referer=https://site.invalid/a':''}))};
+    };
+    const p=await provision(f,{kind:'Movie'});
+    const rows=async()=> (await f.app.inject({url:'/Items?Recursive=true&IncludeItemTypes=Movie',headers:p.headers})).json().Items;
+    const items=await rows();
+    assert.equal(items.length,4);
+    assert.ok(items.every(i=>i.ImageTags.Primary&&i.ImageTags.Primary!==i.Id));
+    assert.equal(calls.length,0);
+    const byName=id=>items.find(i=>i.Name==='测试影片 '+id);
+    const pathFor=id=>'/Items/'+byName(id).Id+'/Images/Primary?tag=old&url=http://localhost/';
+    const headers={...p.headers,cookie:'secret=1',range:'bytes=0-10'};
+    const base=await f.app.listen({host:'127.0.0.1',port:0});
+    const get=id=>f.app.inject({url:pathFor(id),headers:{...headers,host:new URL(base).host}});
+    const head=await fetch(base+pathFor('good'),{headers,method:'HEAD'});
+    assert.equal(head.status,200);assert.equal(head.body,null);
+    const good=await get('good');assert.equal(good.headers['content-type'],'image/jpeg');
+    assert.deepEqual(good.rawPayload,defaultPoster.bytes);
+    assert.equal(calls.length,1);assert.equal(calls[0].url,upstream+'first');
+    assert.deepEqual(calls[0].headers,{'User-Agent':'Mozilla/5.0',Referer:'https://site.invalid/a'});
+    const outputs=new Set();
+    for(const id of ids.slice(1)) {
+        const result=await get(id);assert.equal(result.statusCode,200);
+        assert.equal(result.headers['content-type'],'image/jpeg');
+        assert.equal(result.headers['cache-control'],'private, max-age=60');
+        assert.equal((await loadImage(result.rawPayload)).width,320);
+        assert.notDeepEqual(result.rawPayload,defaultPoster.bytes);
+        outputs.add(result.rawPayload.toString('base64'));
+    }
+    assert.equal(outputs.size,3);assert.equal(calls.length,3);assert.equal(actions,0);
+    revision='second';
+    const job=await f.admin('/libraries/'+p.library.id+'/sync',{});
+    for(let n=0;n<100;n++) {
+        if((await f.admin('/jobs/'+job.id)).status==='complete')break;
+        await new Promise(r=>setTimeout(r,10));
+    }
+    const same=(await rows()).find(i=>i.Id===byName('good').Id);
+    assert.notEqual(same.ImageTags.Primary,byName('good').ImageTags.Primary);
+    await get('good');assert.equal(calls.at(-1).url,upstream+'second');
 });

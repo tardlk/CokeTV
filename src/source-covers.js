@@ -4,7 +4,7 @@ import path from 'node:path';
 import {LRUCache} from 'lru-cache';
 import {guardedHttp} from './outbound.js';
 import {sourceAvailable} from './paths.js';
-import {createFallbackPosters, defaultPoster} from './poster-image.js';
+import {createFallbackPosters} from './poster-image.js';
 
 const digest = value => createHash('sha256').update(String(value)).digest('hex');
 const fail = (message, statusCode = 403) => Object.assign(new Error(message), {statusCode});
@@ -17,13 +17,16 @@ const cleanUrl = value => {
     try { if (typeof value !== 'string' || value.length > 8192) return ''; const u = new URL(value); return ['http:','https:'].includes(u.protocol) && !u.username && !u.password ? u.href : ''; }
     catch { return ''; }
 };
+function imageLocation(pic) {
+    const [url, referer] = String(pic || '').split('@Referer=');
+    return {url: cleanUrl(url), ...(cleanUrl(referer) ? {referer: cleanUrl(referer)} : {})};
+}
 export function coverDescriptor(item) {
     if (typeof item?.vod_pic_fallback !== 'string' || !item.vod_pic_fallback.trim() || item.vod_pic_fallback.length > 1000) return null;
     if (typeof item.vod_name !== 'string' || item.vod_name.length > 500 || String(item.vod_id ?? '').length > 1000) return null;
     if (String(item.vod_year || '').length > 32) return null;
-    const [raw, referer] = String(item.vod_pic || '').split('@Referer=');
     return {id: String(item.vod_id ?? ''), name: item.vod_name, year: String(item.vod_year || ''),
-        ref: item.vod_pic_fallback, url: cleanUrl(raw), ...(cleanUrl(referer) ? {referer: cleanUrl(referer)} : {})};
+        ref: item.vod_pic_fallback, ...imageLocation(item.vod_pic)};
 }
 export function rasterType(bytes) {
     const b = Buffer.from(bytes);
@@ -37,8 +40,8 @@ const fileHash = file => { try { return digest(readFileSync(file)); } catch (e) 
 
 // All caches are bounded and process-local. Catalog queries only mint an opaque
 // descriptor; no image/metadata request happens until a client asks for its cover.
-export function createSourceCovers({store, runner, playback, contextFor, guard, request = guardedHttp, now = Date.now,
-    budgetMs = 8000, imageTimeout = 1500, primaryTimeout = 1200, maxJobs = 8, maxPending = 64,
+export function createSourceCovers({store, runner, playback, contextFor, guard, catalogGuard = guard, request = guardedHttp, now = Date.now,
+    budgetMs = 8000, imageTimeout = 1500, primaryTimeout = 1200, catalogTimeout = 2500, maxJobs = 8, maxPending = 64,
     maxImageBytes = 2 * 1024 * 1024, maxBytes = 32 * 1024 * 1024, maxEntries = 512} = {}) {
     const images = new LRUCache({max: maxEntries, maxSize: maxBytes, sizeCalculation: v => v.bytes.length, ttl: 3600000});
     const choices = new LRUCache({max: 1024, ttl: 7 * 86400000});
@@ -85,7 +88,7 @@ export function createSourceCovers({store, runner, playback, contextFor, guard, 
         try {return await untilAborted(load,signal);}
         finally {clearTimeout(timer);}
     };
-    const fetchImage = async (candidate, ms, signal, scopeKey) => {
+    const fetchImage = async (candidate, ms, signal, scopeKey, check = guard) => {
         const url = cleanUrl(candidate.url);
         if (!url) return null;
         const headers = {'User-Agent':UA, ...(cleanUrl(candidate.referer) ? {Referer:cleanUrl(candidate.referer)} : {})};
@@ -93,7 +96,7 @@ export function createSourceCovers({store, runner, playback, contextFor, guard, 
         if (failures.has(key)) return null;
         try {
             const value = await bounded(async child => {
-                const response = await request({url, headers, responseType:'arraybuffer', timeout:ms, signal:child, maxRedirects:3, maxContentLength:maxImageBytes},guard);
+                const response = await request({url, headers, responseType:'arraybuffer', timeout:ms, signal:child, maxRedirects:3, maxContentLength:maxImageBytes},check);
                 const bytes = Buffer.from(response.data || []), type = rasterType(bytes);
                 if (response.status !== 200 || !bytes.length || bytes.length > maxImageBytes || !type) throw new Error('封面不是有效图片');
                 return {bytes,type};
@@ -105,9 +108,12 @@ export function createSourceCovers({store, runner, playback, contextFor, guard, 
         const started = now(); let result, outcome = 'placeholder', deferred = false;
         const cachedChoice = choices.get(key);
         const first = cachedChoice || {url:descriptor.url,referer:descriptor.referer};
-        result = await fetchImage(first,primaryTimeout,signal,scopeKey);
+        // Only a stored, ordinary Emby original uses the catalog's existing
+        // egress policy. Public tickets and script candidates always use guard.
+        result = descriptor.catalogOriginal ? await fetchImage(first,catalogTimeout,signal,scopeKey,catalogGuard)
+            : await fetchImage(first,primaryTimeout,signal,scopeKey);
         if (result) outcome = cachedChoice ? 'fallback' : 'primary';
-        else {
+        else if (descriptor.ref) {
             choices.delete(key);
             // The source action only returns candidates. HTTP verification stays
             // outside its serial worker. Runner limits execution after the job
@@ -180,10 +186,18 @@ export function createSourceCovers({store, runner, playback, contextFor, guard, 
             authorize(payload); return send(reply,image,output);
         },
         async serveItem(request,reply,resolved,item) {
-            const descriptor = coverDescriptor(item); if (!descriptor) throw fail('封面信息无效');
-            const before = scope(resolved), image = await get(request,resolved,descriptor,before);
+            const descriptor = coverDescriptor(item) || {
+                name:item.vod_name, year:item.vod_year, catalogOriginal:!item.vod_pic_fallback, ...imageLocation(item.vod_pic),
+            };
+            const before = scope(resolved);
+            // No source action for ordinary URLs. Separate their cache from
+            // externally issued tickets even when the upstream URL is identical.
+            const image = descriptor.ref || descriptor.url
+                ? await get(request,resolved,descriptor,descriptor.ref ? before : 'catalog:'+before)
+                : PLACEHOLDER;
+            const output = missingImage(image) ? await fallbackPoster(descriptor) : image;
             if (scope(resolve(resolved.instance.id)) !== before) throw fail('封面信息已更新，请刷新目录');
-            return send(reply,image,missingImage(image) ? defaultPoster : image);
+            return send(reply,image,output);
         },
         close() {closed=true; for (const c of controllers) c.abort(); images.clear(); choices.clear(); failures.clear();},
     };
