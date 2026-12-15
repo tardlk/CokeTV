@@ -209,10 +209,19 @@ export class Catalog {
     async play(request,item,version,subscription) {
         const library=this.db.get('libraries',item.libraryId);if(!library)throw fail('媒体库不存在',404);
         const {lines}=await this.detail(request,library,item.vodId);
-        const line=lines.find(l=>l.name===version.locator.flag);
-        const episode=line?.episodes.find(e=>version.locator.identity?e.play.startsWith('coketv-netdisk:')&&this.content.identity(e.play,item.sourceId)===version.locator.identity:e.name===version.locator.name);
-        if(!episode)throw fail('分集或版本已变化，请在播放器刷新目录',409);
-        const media=await this.content.play(request,this.source(library),{play:episode.play,flag:line.name},{native:true,subscription,clientUserAgent:true});
+        const {flag,name,identity}=version.locator;
+        // Netdisk labels are positional. Re-resolve only within this title
+        // and require the same provider, share and file, even on the old line.
+        let selected;
+        for(const line of lines) {
+            if(!identity&&line.name!==flag)continue;
+            const episode=line.episodes.find(e=>identity
+                ? e.play.startsWith('coketv-netdisk:')&&this.content.identity(e.play,item.sourceId)===identity
+                : e.name===name);
+            if(episode){selected={play:episode.play,flag:line.name};break;}
+        }
+        if(!selected)throw fail('分集或版本已变化，请在播放器刷新目录',409);
+        const media=await this.content.play(request,this.source(library),selected,{native:true,subscription,clientUserAgent:true});
         if(media.parse===1)throw fail('此源需要网页解析，Emby无法直接播放',422);
         const now=Date.now();for(const [key,at] of this.recent)if(now-at>12*3600000)this.recent.delete(key);
         if(this.recent.size>=500)this.recent.delete(this.recent.keys().next().value);

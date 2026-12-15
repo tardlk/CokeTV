@@ -503,3 +503,58 @@ test('Emby 普通海报按需取列表原图，保留来源头，按字节识别
     assert.notEqual(same.ImageTags.Primary,byName('good').ImageTags.Primary);
     await get('good');assert.equal(calls.at(-1).url,upstream+'second');
 });
+
+for(const [provider,kind] of [['guangya','Movie'],['115','Series']]) {
+    test(`Emby ${provider} 网盘按文件身份跨线路播放，拒绝同名替换和跨分享误播`,async t=>{
+        const f=await fixture(t),disk=f.app.netdisk;
+        let origin=provider==='115'?'https://115.com/s/':'https://www.guangyapan.com/s/';
+        let order=['A','B'],labels=['版本1','版本2'],fileId='101';
+        const played=[];
+        for(const [service,account,key] of [[disk.pan,disk.accounts,'115'],[disk.guangya,disk.guangyaAccounts,'guangya']]){
+            account.status=()=>({connected:true,revision:key+':fixture'});
+            service.listShare=async url=>{
+                const share=new URL(url).pathname.split('/').pop();
+                return [{name:'第1集.mkv',fileId:share==='A'?fileId:'101',...(key==='115'?{shareCode:share}:{shareId:share})}];
+            };
+            service.resolveFile=async file=>{
+                played.push([key,file.shareCode||file.shareId,file.fileId]);
+                return {url:'https://203.0.113.1/fixture.mkv',headers:{}};
+            };
+        }
+        f.app.runner.run=async(_source,q)=>q.ac==='detail'?{list:[{
+            vod_id:'one',vod_name:'测试作品',vod_play_from:labels.join('$$$'),
+            vod_play_url:order.map(code=>'播放$'+origin+code).join('$$$'),
+        }]}:{list:[{vod_id:'one',vod_name:'测试作品'}]};
+        const p=await provision(f,{kind});
+        const headers={...p.headers,'user-agent':'VidHub'};
+        const type=kind==='Movie'?'Movie':'Episode';
+        const items=await f.app.inject({url:'/emby/Items?Recursive=true&IncludeItemTypes='+type,headers});
+        const [item]=items.json().Items;
+        assert.equal(item.MediaSources.length,2);
+        const [a,b]=item.MediaSources;
+        const stream=version=>f.app.inject({url:'/emby/Videos/'+item.Id+'/stream.mkv'+(version?'?MediaSourceId='+version.Id:''),headers});
+        const info=await f.app.inject({method:'POST',url:'/emby/Items/'+item.Id+'/PlaybackInfo',headers,payload:{MediaSourceId:a.Id}});
+        assert.equal(info.statusCode,200);
+        assert.equal(info.json().MediaSources[0].Id,a.Id);
+
+        // New opaque references after a refresh. The old line still exists,
+        // but now points at a different share with the same name and file ID.
+        disk.shares.clear();disk.refs.clear();
+        order=['B','A'];
+        assert.equal((await stream(a)).statusCode,302);
+        assert.equal((await stream(b)).statusCode,302);
+        labels=['新线路甲','新线路乙'];
+        assert.equal((await stream()).statusCode,302);
+        assert.deepEqual(played,[[provider,'A','101'],[provider,'B','101'],[provider,'A','101']]);
+
+        disk.shares.clear();fileId='102';labels=['版本1','版本2'];order=['A','B'];
+        assert.equal((await stream(a)).statusCode,409);
+        order=['B'];labels=['版本1'];
+        assert.equal((await stream(a)).statusCode,409);
+        // The share and file IDs alone are not unique across providers.
+        fileId='101';order=['A'];
+        origin=provider==='115'?'https://www.guangyapan.com/s/':'https://115.com/s/';
+        assert.equal((await stream(a)).statusCode,409);
+        assert.equal(played.length,3);
+    });
+}
