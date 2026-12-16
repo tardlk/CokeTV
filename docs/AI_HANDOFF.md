@@ -4,9 +4,9 @@
 
 ## 0. 当前接手入口（先看本节）
 
-- **0.2.22 发布候选（2026-12-16，精简订阅）**　订阅只保留 TVBox 和猫影视。网页观影、网盘取链、豆瓣导航及海报回退继续使用原有路径。现有源、账号、ENV、订阅和历史备份不变。检查和构建通过，后端 300 项通过、11 项跳过，前端 97 项通过。本机实测 TVBox 返回 12 个站点，猫影视订阅文件与 MD5 一致。
+- **当前 latest（2026-12-16，精简订阅）**  `ghcr.io/tardlk/coketv:latest` 与 `:sha-a8a7ced` 已发布。版本 0.2.22，平台 `linux/amd64`，源码 `a8a7ced8d21964fb6e71f8f1176998eee66d49ab`。两个标签的清单摘要均为 `sha256:c3bcb34e8dfaf0f49de6180cb0a1471a8bbdaa323f86ac613921d66b5085a97e`，镜像 ID `sha256:7d433f0f7ab7f1aa8515f64c6ec3fc74cb5886976a8d20a27baf2e88dfd965b9` 与容器验收结果一致。订阅只保留 TVBox 和猫影视。网页观影、网盘取链、豆瓣导航及海报回退继续使用原有路径。现有源、账号、ENV、订阅和历史备份不变。检查和构建通过，后端 300 项通过、11 项跳过，前端 97 项通过。本机实测 TVBox 返回 12 个站点，猫影视订阅文件与 MD5 一致。[Verify](https://github.com/tardlk/CokeTV/actions/runs/49702769988) · [Docker amd64](https://github.com/tardlk/CokeTV/actions/runs/49702769962)
 
-- **当前 latest（2026-12-15）**  `ghcr.io/tardlk/coketv:latest` 与 `:sha-e35463c` 已发布。版本 0.2.21，平台 `linux/amd64`，源码 `e35463c2b95a35a4d85b4bb83f40ddf844e22c2b`。清单摘要 `sha256:d5d9a0016afd8e81043c42db14a49f2f6e42e14787b1fb56d798bb4c2eef58ef`。[Verify](https://github.com/tardlk/CokeTV/actions/runs/49504916277) · [Docker amd64](https://github.com/tardlk/CokeTV/actions/runs/49504916450)
+- **历史镜像（2026-12-15）**  `ghcr.io/tardlk/coketv:latest` 与 `:sha-e35463c` 已发布。版本 0.2.21，平台 `linux/amd64`，源码 `e35463c2b95a35a4d85b4bb83f40ddf844e22c2b`。清单摘要 `sha256:d5d9a0016afd8e81043c42db14a49f2f6e42e14787b1fb56d798bb4c2eef58ef`。[Verify](https://github.com/tardlk/CokeTV/actions/runs/49504916277) · [Docker amd64](https://github.com/tardlk/CokeTV/actions/runs/49504916450)
 
 - **历史镜像（2026-12-14，猫影视导航源详情与播放）**  `ghcr.io/tardlk/coketv:latest` 与 `:sha-71a2852` 已发布。版本 0.2.17、`linux/amd64`，构建源码 `71a2852cd2296314ce23c3258b6133c6d57b9ed3`。匿名核对两标签的清单 digest 均为 `sha256:87f7b50ffd7ece3b40994fc80ba4f3ec201e3378c37df9416c19cdb9057e3d1a`，image ID 为 `sha256:5b3e1134bec5d150db78d9d88e46516560fdaf0be7bac7a7ed08b2e10cf358d4`，与验收镜像和 revision 一致。猫影视为导航源下发 `indexs: 1`。直接请求详情的客户端可按片名和年份匹配订阅内的播放源，选集后由对应源取链。升级后刷新订阅并重新打开片单。后端 329 项通过、11 项跳过，界面 99 项和容器 14 项检查通过。发布后 NAS `/health` 仍为 0.2.16。[Verify](https://github.com/tardlk/CokeTV/actions/runs/49243181364) · [Docker amd64](https://github.com/tardlk/CokeTV/actions/runs/49243181397)
 
