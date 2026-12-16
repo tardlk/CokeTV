@@ -10,7 +10,6 @@ import {PassThrough} from 'node:stream';
 import path from 'path';
 import net from 'net';
 import {pathToFileURL} from 'url';
-import {randomBytes} from 'crypto';
 import dotenv from 'dotenv';
 import {Store, token} from './store.js';
 import {Runner} from './runner.js';
@@ -28,7 +27,6 @@ import {decodeMediaTarget, decodeMediaHeaders, unwrapMediaProxy} from './media-p
 import {registerCatSubscriptions} from './cat-subscriptions.js';
 import {NetdiskService} from './netdisk/service.js';
 import {createContent} from './content.js';
-import {registerEmby} from './emby/index.js';
 import {checkUnsafeRequestOrigin, requestOrigin} from './origin.js';
 import {VERSION} from './version.js';
 import {createLogSink, inTestRunner, redactLogMessage} from './logging.js';
@@ -137,7 +135,7 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
     app.addHook('preHandler', async (request, reply) => {
         const route = request.routeOptions?.url || '';
         if (!ADMIN_ROUTES.test(route)) return;
-        // 所有 /admin/* 的非安全方法统一做跨站来源校验（netdisk/emby 不再各自实现）。
+        // 所有 /admin/* 的非安全方法统一做跨站来源校验。
         // 首次 setup 也覆盖：避免设密页被跨站自动提交，但不改变 first-writer 初始化模型。
         checkUnsafeRequestOrigin(request);
         if (route === '/admin/access/setup') return;
@@ -227,9 +225,6 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
     const guardFor = info => guardForEgress(egressForCaller(info));
     // 把调用方身份固化成显式 egress 后再交给 proxyMint，让派生票据继承同一权限。
     const scopeFor = info => ({...info, egress: egressForCaller(info)});
-    // 兼容别名：Emby / 猫影视等由服务端绑定 URL 的可信媒体会话统一按可信出口处理
-    // （本轮不改动其既有出口策略，见 SECURITY.md「出站信任边界」）。
-    const targetGuard = trustedTargetGuard;
     // 调用方提供的出站请求头白名单：禁止改写 Host/Cookie/Authorization/转发头，
     // 否则 /mediaProxy 会变成「带自定义请求头的开放代理」。源能力票据绑定的头不受此限。
     const BLOCKED_PROXY_HEADERS = new Set(['host', 'cookie', 'authorization', 'proxy-authorization', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-drpy-runtime', 'connection', 'content-length', 'transfer-encoding']);
@@ -460,7 +455,7 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
     };
     app.get('/watch/sources/:id', watchHandler);
     app.get('/admin/watch/:id', watchHandler);
-    const covers = createSourceCovers({store,runner,playback,contextFor,guard:publicTargetGuard,catalogGuard:trustedTargetGuard,request:coverRequest});
+    const covers = createSourceCovers({store,runner,playback,contextFor,guard:publicTargetGuard,request:coverRequest});
     app.addHook('onClose',async()=>covers.close());
     app.route({method:['GET','HEAD'],url:'/watch/covers/:ticket',handler:(request,reply)=>covers.serve(request,reply)});
     const content = createContent({store, runner, netdisk, contextFor, baseUrl, playback, activity, executor, covers});
@@ -487,21 +482,6 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
         return serveMedia(request, reply, session.url, session.headers || {}, request.params.ticket,
             proxyMint(session.headers || {}, session), undefined, guardForEgress(session.egress));
     }});
-    const emby = await registerEmby(app, {store, content, baseUrl, serveMedia, isNetdiskCurrent: revision => netdisk.current(revision), targetGuard});
-    if (emby?.db) {
-        backups.setExtraFiles(async () => {
-            const temporary = path.join(store.directory, 'backups', `.emby-${randomBytes(6).toString('hex')}.sqlite`);
-            try {
-                if (!(await emby.db.backupTo(temporary))) return [];
-                return [{name: 'emby/emby.sqlite', path: temporary, cleanup: true}];
-            } catch (error) {
-                runner.log({level: 'warn', source: 'backup', message: `Emby 快照失败，已跳过：${error.message}`});
-                return [];
-            } finally {
-                await fs.rm(temporary, {force: true}).catch(() => {});
-            }
-        });
-    }
     // Destructive operations take a fresh snapshot first (throttled: one per
     // 10 minutes) so a mistaken delete still has a recent recovery point.
     const snapshotBeforeChange = async reason => {

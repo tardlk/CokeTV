@@ -171,7 +171,7 @@ test('H1 源参数文件默认不可匿名读取，内部凭据与订阅 Token �
 });
 test('G1 所有 /admin/* 响应统一 Cache-Control: private, no-store', async () => {
     const target = await app.store.saveScript('dr3', '缓存样本.js', ruleFixture("var rule={title:'缓存样本'};"));
-    for (const url of ['/admin/state', `/admin/scripts/${target.id}`, '/admin/export', '/admin/logs', '/admin/health', '/admin/emby']) {
+    for (const url of ['/admin/state', `/admin/scripts/${target.id}`, '/admin/export', '/admin/logs', '/admin/health']) {
         const response = await app.inject({url, headers: {authorization}});
         assert.match(response.headers['cache-control'] || '', /private.*no-store/, url);
     }

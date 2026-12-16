@@ -12,7 +12,7 @@ import {installPublicUpstream} from './fixtures/public-upstream.js';
 // 本轮修复的核心是能力票据的**出口权限（egress）**：
 //   public  —— 匿名 /watch 播放流程铸造的票据及其全部派生能力
 //   trusted —— 管理员 / 内部源运行时 / 服务端绑定的可信媒体会话
-// 覆盖 E1–E19；E20（五引擎媒体行为不回归）由既有 playback/emby/cat 套件承担。
+// 覆盖 E1–E19；媒体播放行为由网页、TVBox 和猫影视套件覆盖。
 //
 // fixture 布局：
 //   「公网」upstream  —— 经 installPublicUpstream 映射到本地（模拟站外 CDN）

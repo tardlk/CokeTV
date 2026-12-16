@@ -1,6 +1,6 @@
 # CokeTV
 
-基于 **drpy3** 的源执行、网页观影和 TVBox / 猫影视 / Emby 订阅服务。当前源码版本 **0.2.21**，只有 drpy3 一个源执行引擎，运行环境为 Node.js 22。Python、PHP、drpyS、CatVod 和独立 DR2 执行器已移除。
+基于 **drpy3** 的源执行、网页观影和 TVBox / 猫影视 订阅服务。当前源码版本 **0.2.22**，只有 drpy3 一个源执行引擎，运行环境为 Node.js 22。Python、PHP、drpyS、CatVod 和独立 DR2 执行器已移除。
 
 发行是空壳：不预装站点、解析脚本或站点资源。用户自行导入有权使用的本地 drpy3 脚本或 ZIP 源包。支持相对 ESM/CJS 模块、WASM、源参数、ENV 和实例独立存储。
 
@@ -35,11 +35,10 @@ Compose 挂载 `./data:/app/data`，默认端口 54058。支持 `PUID`/`PGID`（
 
 - 网页支持浏览、搜索、详情、多线路选集和播放。管理后台从 `/admin` 进入。
 - 每条订阅选择启用源并排序。TVBox 入口 `/tvbox/<Token>`，统一输出服务器 type4 API；猫影视入口 `/cat/<Token>/index.js.md5`，由轻量连接程序调用服务器，不下发源脚本或 ENV。
-- 同一订阅的 Emby 登录使用服务根地址、用户名 `coke`、密码为该订阅 Token；自动准备所选源的有限推荐目录，保留稳定 ID、收藏和续播，不默认扫描全站。
 - 115、光鸭账号在管理后台配置，凭据仅保存在服务器。分享目录展开及播放由统一网盘模块处理，默认客户端直连临时媒体地址；显式代理继续受鉴权和出口策略约束。
-- 后台“运行维护”页可查看运行日志、立即创建并下载 data 快照。日志同时写 `data/logs/`（5 MiB 轮转）和 stdio，URL/JSON 中的令牌、Cookie 与授权头在写盘前脱敏；快照每 24 小时自动创建、保留最近 7 份，含管理凭据、网盘授权与 Emby 数据库副本，应按私密数据处理。
+- 后台“运行维护”页可查看运行日志、立即创建并下载 data 快照。日志同时写 `data/logs/`（5 MiB 轮转）和 stdio，URL/JSON 中的令牌、Cookie 与授权头在写盘前脱敏；快照每 24 小时自动创建、保留最近 7 份，含管理凭据、网盘授权，应按私密数据处理。
 - 光鸭按需转存默认关闭，开启后只在 CokeTV 专用目录新增所选视频副本并复用，不移动或删除原文件。
-- 导航源（`meta.navigation: true`）只展示热播/分类，网页点击条目会对其他启用且可搜索的源发起聚合搜索，结果按源分组；点结果自动切到对应源播放。TVBox 订阅自动输出 `indexs: 1`，支持该字段的 FongMi 点击首页推荐会按片名搜索订阅中的可搜索源；导航源保持 `searchable: 0` 即可。更新服务后刷新客户端订阅。Emby 以客户端实际导航能力为准。
+- 导航源（`meta.navigation: true`）只展示热播/分类，网页点击条目会对其他启用且可搜索的源发起聚合搜索，结果按源分组；点结果自动切到对应源播放。TVBox 订阅自动输出 `indexs: 1`，支持该字段的 FongMi 点击首页推荐会按片名搜索订阅中的可搜索源；导航源保持 `searchable: 0` 即可。更新服务后刷新客户端订阅。
 - 猫影视也会为导航源下发 `indexs: 1`。如果客户端直接请求导航条目的详情，CokeTV 按订阅顺序每批查找 3 个可搜索的非导航源，最多 12 个源、总计 12 秒。片名须匹配，已知年份有冲突时跳过。首批有匹配的线路按来源集中显示，点选分集后由对应源取链。升级后请刷新订阅并重新打开片单。
 
 ## 配置与使用
@@ -66,7 +65,7 @@ Linux NAS 使用 `network_mode: host` 时，CokeTV 直接监听 NAS 网络；移
 
 日志默认同时输出到 stdio（单行 JSON，`docker logs` 可见）和 `data/logs/coketv.log`（文件 0600、目录 0700，单文件 5 MiB，保留 3 个历史文件）。后台“运行维护 → 运行日志”可查看最近 400 条，每 5 秒自动刷新，可按类型、级别过滤，搜索 IP、客户端、源或影片，并下载当前日志文件。
 
-- **客户端访问**：TVBox、猫影视、网页、Emby 的订阅获取、浏览、取链等请求，记录 IP、客户端标识、设备、源、订阅名称、HTTP 状态与耗时。Emby 会保留登录时报告的客户端名称，支持开始播放、进度和停止事件。
+- **客户端访问**：TVBox、猫影视、网页的订阅获取、浏览、取链等请求，记录 IP、客户端标识、源、订阅名称、HTTP 状态与耗时。
 - **播放**：取链结果标明客户端直连、NAS 转发或等待解析；详情与取链匹配时显示影片及分集。媒体请求记录 HTTP 状态与耗时，连接中断标为“客户端取消”（499）。同组请求首条即时记录，随后按 30 秒汇总，错误即时记录，汇总保留各状态次数。
 - **爬虫**：记录首页、推荐、分类、搜索、详情、取链、解析和源代理的执行开始、完成、错误、worker 编号、排队与执行耗时、返回条数，并关联源输出及请求编号。源代理的完成记录同样汇总，避免分片刷屏。
 - 客户端名称来自其报告的请求标识，不能保证识别设备的真实应用；IP 受可信反代配置影响。取链或媒体 HTTP 成功不代表设备成功解码出画面，客户端直连后的媒体流量无法由服务器观测。日志不是在线设备列表，也不回补升级前未记录的活动。
@@ -81,7 +80,6 @@ Linux NAS 使用 `network_mode: host` 时，CokeTV 直接监听 NAS 网络；移
 
 搜索和筛选由脚本声明自动决定，管理列表只读展示，不再提供独立开关。在 `rule`（其次 `meta`）中填写 `searchable: 1`、`filterable: 1` 表示支持，`0` 或 `false` 表示不支持；搜索也接受 `2`，布尔 `true` 等同开启。导入、保存脚本及升级启动时会同步已有源，包括同一脚本关联的多个源。原来的名称、启用状态、参数、ENV 和订阅保持不变；旧管理客户端传入的能力字段不再覆盖脚本。未声明或无法静态判断时保留兼容默认值：搜索开启、筛选关闭，建议脚本明确填写常量。
 
-
 后台新建、上传和编辑统一使用 drpy3，不再选择执行引擎。一个最小源为：
 
 ```js
@@ -93,7 +91,7 @@ export default {
 
 可按需要添加 `async init(ctx, extend)`、`home(ctx, filter)`、`homeVod(ctx)`、`category(ctx, tid, pg, filter, extend)`、`search(ctx, wd, quick, pg)`、`detail(ctx, id)`、`play(ctx, flag, id, flags)`、`proxy(ctx, params)`、`action(ctx, name, value)`。返回 TVBox 对象结构；详情含 `vod_play_from/vod_play_url`。宿主对多个详情 ID 逐一调用并合并。
 
-网络与解析使用 `ctx.req`、`ctx.pdfh/pdfa/pd/pdfl` 等标准 API，CryptoJS 等库及纯工具由官方运行库提供。`ctx.store` 按实例持久化到 `runtime/data/drpy3/`，worker 重启后保留；删除脚本时一并清理关联源的此缓存。多清晰度 `urls` 数组完整保留，并将第一个地址提供给共享网页/Emby 播放流程。同一影视详情可以包含多个115/光鸭分享版本，宿主最多读取8个分享、同时展开2个；失效或无视频的版本会跳过并记录日志，可用线路及原先顺序保留。全部版本均不可用时返回明确错误。客户端取消后不再启动剩余分享，共用的在途目录读取继续供后续请求复用。
+网络与解析使用 `ctx.req`、`ctx.pdfh/pdfa/pd/pdfl` 等标准 API，CryptoJS 等库及纯工具由官方运行库提供。`ctx.store` 按实例持久化到 `runtime/data/drpy3/`，worker 重启后保留；删除脚本时一并清理关联源的此缓存。多清晰度 `urls` 数组完整保留，并将第一个地址提供给网页播放流程。同一影视详情可以包含多个115/光鸭分享版本，宿主最多读取8个分享、同时展开2个；失效或无视频的版本会跳过并记录日志，可用线路及原先顺序保留。全部版本均不可用时返回明确错误。客户端取消后不再启动剩余分享，共用的在途目录读取继续供后续请求复用。
 
 后台不提供独立“设置”页面；源参数与本源 ENV 仍在各源编辑页配置。已有全局默认 ENV、解析器/直播与后台策略保留兼容，不会因删除页面清空。扩展参数通过 `init(ctx, extend)` 传入；`ENV.get/set/delete` 提供本源变量读写，未定义时回退全局值。
 
@@ -124,23 +122,17 @@ jx/解析.js
 
 服务启动 60 秒后检查一次快照，之后按 `BACKUP_INTERVAL_HOURS`（默认 24 小时）自动创建，保留最近 `BACKUP_KEEP`（默认 7）份，位于 `data/backups/`；快照文件 0600、目录 0700，不含可重建的 `runtime/libs` 与 `node_modules` 链接，也不含日志和快照目录本身。zip 压缩与文件读取在独立 worker 线程完成，不阻塞 HTTP/播放主循环。
 
-快照内容包括 `state.json`、`admin.json`、`revisions/`、`netdisk/`、`runtime/spider/`、`runtime/config/`、`runtime/data/`、`runtime/json/` 和 `runtime/jx/`，覆盖管理状态、凭据哈希、源脚本与历史、源 ENV、持久 KV、参数文件、解析脚本以及 115/光鸭授权。Emby 的 `emby/emby.sqlite` 通过 SQLite `VACUUM INTO` 生成一致性副本后加入。源脚本和凭据都在其中，下载或转存时按私密数据保管。
+快照内容包括 `state.json`、`admin.json`、`revisions/`、`netdisk/`、`runtime/spider/`、`runtime/config/`、`runtime/data/`、`runtime/json/` 和 `runtime/jx/`，覆盖管理状态、凭据哈希、源脚本与历史、源 ENV、持久 KV、参数文件、解析脚本以及 115/光鸭授权。源脚本和凭据都在其中，下载或转存时按私密数据保管。
 
 后台“运行维护 → 数据快照”可立即创建并下载；删除脚本、批量迁移和导入配置前也会自动补一份快照（10 分钟内已有快照则复用），失败只记警告、不阻断操作。恢复步骤：停止服务 → 先备份当前 `data/` → 将 zip 解压覆盖到 `data/` 根目录 → 启动；不要让新旧进程同时写同一目录。旧版 `/admin/export` 只导出状态与 ENV，不包含脚本文件，完整恢复以本快照为准。
 
-### 订阅与 Emby
+### TVBox 和猫影视订阅
 
-订阅链接自动跟随浏览器当前访问的协议、域名或 IP 和端口。例如通过 `http://abc.com:54058/admin` 访问时，链接以 `http://abc.com:54058` 开头；改用内网 IP 访问，链接随之改用该 IP。TVBox、猫影视和 Emby 采用相同规则，无需配置固定对外地址。后端按当前请求地址生成源接口与代理地址；旧配置中的 `publicUrl` 不再生效。
+订阅链接自动跟随浏览器当前访问的协议、域名或 IP 和端口。例如通过 `http://abc.com:54058/admin` 访问时，链接以 `http://abc.com:54058` 开头；改用内网 IP 访问，链接随之改用该 IP。TVBox 和猫影视采用相同规则，无需配置固定对外地址。后端按当前请求地址生成源接口与代理地址；旧配置中的 `publicUrl` 不再生效。
 
 反向代理应保留访问 Host；HTTPS 终止或改写 Host 时，由可信代理覆盖 `X-Forwarded-Host`、`X-Forwarded-Proto`，并显式设置 `TRUST_PROXY=1`。默认不信任转发头。
 
 执行超时使用内部默认值：搜索 6 秒，其他普通源操作 30 秒，交互 action 60 秒；首页 home 和 homeVod 分别计时。超时回收所属 worker，短期源内存状态会清空，持久数据保留。同一 worker 内，取链/解析/源代理、详情优先于其他源尚未开始的搜索；同一源仍按原先顺序串行，已执行的任务不被插入打断。请求总上限 64 个，其中搜索最多占 48 个；客户端断开或网页聚合搜索超时后移除尚未开始的任务。共享首页加载继续供其他观众复用。TVBox 使用 `/tvbox/<Token>`，站点为服务器 type4 API；猫影视使用 `/cat/<Token>/index.js.md5`。订阅停用、删除、Token 修改或源移除使旧访问失效。Token 不应写入公开文档。
-
-订阅链接弹窗中的 Emby 使用服务根地址、用户名 `coke`、密码为对应订阅 Token。自动准备所选启用源的有限推荐目录，不默认全站扫描。保留稳定媒体 ID，播放状态和会话按订阅隔离，重复 Token 拒绝登录。保留 `/emby` 前缀兼容。客户端解码能力和公网可用性需分别验证。
-
-播放器向 Emby 服务器提交片名搜索时，CokeTV 会合并已有目录和订阅中可搜索源的首屏结果。只查询已启用的自动媒体库源，跳过导航源。默认优先显示同名作品和各季。慢源的结果可能在下一次同词搜索时出现。点击作品才加载详情和分集，临时搜索条目不会加入首页推荐。服务重启或缓存过期后可重新搜索。播放器只搜索本地资料库时，无法触发服务器搜索。
-
-Emby 按源站影视 ID 展示作品，同一作品的多条线路合并为一个条目。电影在版本菜单选择线路或片段；剧集按季、集号合并，缺集线路不出现在对应分集内，无编号分集按名称合并。旧线路条目的收藏和播放进度会迁移，旧条目 ID 保留兼容访问。
 
 ### 网盘账号与播放
 
@@ -182,7 +174,7 @@ npm run verify -- <源实例ID> [服务地址] --password-stdin
 
 `npm run check` 覆盖语法、未定义变量、唯一引擎空壳清单和来源哈希；node:test 验证后端，Vitest 验证 UI。`npm test` 不依赖 Python/PHP；`tests/site-sources.test.js` 需要 data 目录中的实际站点脚本，空壳发行或 CI 无脚本时整组跳过。
 
-测试重点包括 drpy3 六环节/模块与 WASM、HTTP/媒体/Range/HLS、TVBox/猫影视/Emby、鉴权/SSRF/出口票据、网盘、日志/快照/权限和事务回滚。`tests/helpers/drpy3-fixture.js` 仅生成测试用原生 drpy3 钩子，不被产品导入或随镜像分发。
+测试重点包括 drpy3 六环节/模块与 WASM、HTTP/媒体/Range/HLS、TVBox/猫影视、鉴权/SSRF/出口票据、网盘、日志/快照/权限和事务回滚。`tests/helpers/drpy3-fixture.js` 仅生成测试用原生 drpy3 钩子，不被产品导入或随镜像分发。
 
 容器发行由 GitHub Actions 在原生 Linux amd64 完成：构建候选镜像后运行容器矩阵（零预置源、非 root、权限、真实 GET/HEAD/Range/HLS、CLI、重启持久化、损坏数据拒绝启动），再用同一镜像发布 GHCR，不二次构建。手动运行默认 dry-run；PR 不发布。源码测试通过不等于真实站点、实际客户端或 NAS 实机通过。
 
@@ -200,7 +192,7 @@ CokeTV 按根目录 GPL-3.0 分发。唯一源执行引擎取自 [hjdhnx/drpy3](
 
 `src/host/` 的解析、JSONPath、FTP/WebDAV/源环境/代理工具源自固定的 [hjdhnx/drpy-node](https://github.com/hjdhnx/drpy-node) 2.0.6 宿主辅助代码，已去除旧内核工具链依赖。Vue、shadcn-vue/Reka UI、Monaco、Lucide、DM Sans、ArtPlayer、HLS.js、mpegts.js 按各包许可使用。
 
-115 协议参考 [SheltonZhu/115driver v1.3.5](https://github.com/SheltonZhu/115driver/tree/v1.3.5)，MIT 声明在 `LICENSES/115driver.txt`。光鸭模块为独立实现，协议字段参考 LitePan（PolyForm Noncommercial）、OpenList（AGPL-3.0）及 ChenyangGao/guangyapan；未复制/执行其驱动。`src/cat-client.cjs` 为独立 Node 连接程序；`src/emby/` 按项目所有者授权参考 [sd87671067/go-emby](https://github.com/sd87671067/go-emby)，未引入 Go 二进制或外部数据库。
+115 协议参考 [SheltonZhu/115driver v1.3.5](https://github.com/SheltonZhu/115driver/tree/v1.3.5)，MIT 声明在 `LICENSES/115driver.txt`。光鸭模块为独立实现，协议字段参考 LitePan（PolyForm Noncommercial）、OpenList（AGPL-3.0）及 ChenyangGao/guangyapan；未复制/执行其驱动。`src/cat-client.cjs` 为独立 Node 连接程序。
 
 其余依赖记录在 `package.json`/`package-lock.json`。node-forge、TypeScript 与测试直接使用的 undici 归开发依赖；Cheerio 等生产包仍会带入其传递依赖。
 

@@ -1,6 +1,6 @@
 {
   "name": "coketv",
-  "version": "0.2.21",
+  "version": "0.2.22",
   "private": true,
   "type": "module",
   "engines": {
@@ -32,7 +32,6 @@
     "iconv-lite": "^0.6.3",
     "json-bigint": "^1.0.0",
     "lru-cache": "^9.1.2",
-    "node-sqlite3-wasm": "^0.8.35",
     "qrcode": "^1.5.4",
     "sync-fetch": "^0.6.0-2",
     "ws": "^8.18.0"
@@ -64,7 +63,7 @@
     "vue": "^3.5.0",
     "vue-sonner": "^2.0.9"
   },
-  "description": "CokeTV：基于 drpy3 的源执行与 TVBox / 猫影视 / Emby 订阅服务",
+  "description": "CokeTV：基于 drpy3 的源执行与 TVBox / 猫影视 订阅服务",
   "repository": {
     "type": "git",
     "url": "https://github.com/tardlk/CokeTV.git"

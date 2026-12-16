@@ -134,25 +134,3 @@ test('不同 content-type 不改变跨站判定：form / multipart / json 一律
         assert.equal(scriptsOf(app), 0);
     } finally { await close(); }
 });
-
-test('/admin/emby* 走同一套全局来源保护', async () => {
-    const {app, close} = await boot();
-    try {
-        const foreign = {authorization: AUTHORIZATION, origin: FOREIGN_ORIGIN};
-        assert.equal((await app.inject({method: 'POST', url: '/admin/emby/libraries', headers: foreign, payload: {}})).statusCode, 403);
-        assert.equal((await app.inject({method: 'POST', url: '/admin/emby/libraries', headers: {authorization: AUTHORIZATION}, payload: {}})).statusCode, 400);
-    } finally { await close(); }
-});
-
-test('公开的 /emby/* 写路由仍单独校验来源（未被全局 hook 覆盖的那部分）', async () => {
-    const {app, close} = await boot();
-    try {
-        const crossSite = await app.inject({method: 'POST', url: '/emby/Users/AuthenticateByName', headers: {'sec-fetch-site': 'cross-site'}, payload: {Username: 'coke', Pw: 'x'}});
-        assert.equal(crossSite.statusCode, 403);
-        const foreignOrigin = await app.inject({method: 'POST', url: '/emby/Users/AuthenticateByName', headers: {origin: FOREIGN_ORIGIN}, payload: {Username: 'coke', Pw: 'x'}});
-        assert.equal(foreignOrigin.statusCode, 403);
-        // 无 Origin 时来源校验放行，落到业务鉴权（凭据错误 → 401），证明来源检查没有误伤 CLI。
-        const noOrigin = await app.inject({method: 'POST', url: '/emby/Users/AuthenticateByName', payload: {Username: 'coke', Pw: 'x'}});
-        assert.equal(noOrigin.statusCode, 401);
-    } finally { await close(); }
-});

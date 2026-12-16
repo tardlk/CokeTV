@@ -1,5 +1,5 @@
 import {SOURCE_TIMEOUT} from './runtime-defaults.js';
-// Shared source playback for web, Cat and Emby adapters. No HTTP handler dispatch.
+// Shared source playback for web and Cat adapters. No HTTP handler dispatch.
 import {playbackUrl, playbackHeaders, mediaType} from './playback.js';
 import {unwrapMediaProxy} from './media-params.js';
 import {sourceImages} from './source-images.js';
@@ -7,7 +7,7 @@ import {validFilename, inside} from './paths.js';
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), {statusCode});
 const checkString = (value, max) => typeof value === 'string' && value.trim() && value.length <= max;
 export function createContent({store, runner, netdisk, contextFor, baseUrl, playback, activity, executor, covers}) {
-    const play = async (request, {instance, script, file}, body, {native = false, subscription = null, clientUserAgent = false, egress = 'public'} = {}) => {
+    const play = async (request, {instance, script, file}, body, {native = false, subscription = null, egress = 'public'} = {}) => {
         const {play, flag = '', parser, delivery} = body || {};
         if (!checkString(play, 50000) || typeof flag !== 'string') throw fail('请选择要播放的剧集');
         if (delivery !== undefined && !['direct', 'proxy'].includes(delivery)) throw fail('播放传输方式无效');
@@ -16,7 +16,7 @@ export function createContent({store, runner, netdisk, contextFor, baseUrl, play
         const env = contextFor(request, instance, script, {token: subscription?.token});
         // A browser cannot set its video element's User-Agent. Obtain the 115
         // URL for the requesting browser instead of sending account credentials.
-        if (netdiskPlay && (!native || clientUserAgent) && delivery !== 'proxy') env.mediaUserAgent = request.headers['user-agent'];
+        if (netdiskPlay && !native && delivery !== 'proxy') env.mediaUserAgent = request.headers['user-agent'];
         let result = await netdisk.execute({script, instance, file}, {play, flag}, env, runner);
         if (typeof result === 'string') { try { result = JSON.parse(result); } catch { result = {url: result, parse: 0}; } }
         const parses = store.state.settings.parses || [];
@@ -81,16 +81,13 @@ export function createContent({store, runner, netdisk, contextFor, baseUrl, play
         return {url: `/watch/media/${ticket}`, type: mediaType(url, result.type), parses: options, parser: parser ?? null};
     };
     return {
-        async query(request, resolved, query, subscription, {rawImages = false, webCover = false} = {}) {
+        async query(request, resolved, query, subscription, {webCover = false} = {}) {
             activity?.bind(request, resolved.instance, query, subscription);
             const result = await executor.execute(resolved, query, contextFor(request, resolved.instance, resolved.script, {token: subscription?.token}), 'api', meta => { request.homeCache = meta; });
             if (query.ac === 'detail') activity?.remember(resolved.instance.id, result);
-            if (rawImages) return result;
             return sourceImages(result, resolved.instance.id, baseUrl(request), playback,
                 item => covers?.url(resolved,item,baseUrl(request),subscription,webCover));
         },
-        cover(request,reply,resolved,item) {return covers.serveItem(request,reply,resolved,item);},
         play,
-        identity(reference, source) { return netdisk.identity(reference, source); },
     };
 }

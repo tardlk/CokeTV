@@ -141,19 +141,6 @@ test('真实 TVBox 订阅收到按片名生成的缺图 JPEG，网页继续使�
  const seasonBytes=Buffer.from(await (await fetch(season.list[0].vod_pic)).arrayBuffer());
  assert.ok(!seasonBytes.equals(bytes)&&!seasonBytes.equals(defaultPoster.bytes));
 });
-test('Emby目录存原始封面引用，跨重启和Host变化仍按需回退，保持订阅鉴权',async t=>{
- let calls=0;const f=await appFixture(t,async o=>{calls++;return{status:o.url.includes('broken')?404:200,data:o.url.includes('broken')?Buffer.from('missing'):png};});
- const request=async(url,body,headers=f.admin)=>{const r=await fetch(f.base+url,{method:body?'POST':'GET',headers:{...headers,...body?{'Content-Type':'application/json'}:{}},body:body?JSON.stringify(body):undefined});assert.equal(r.status,200);return r.json();};
- const library=await request('/admin/emby/libraries',{name:'封面',sourceId:f.source.id,kind:'Movie',category:'',pages:1,maxItems:1});
- const job=await request('/admin/emby/libraries/'+library.id+'/sync',{});
- for(let n=0;n<100;n++){const state=await request('/admin/emby/jobs/'+job.id);if(state.status==='complete')break;assert.notEqual(state.status,'failed');await new Promise(r=>setTimeout(r,10));}
- assert.equal(calls,0);
- const login=await request('/Users/AuthenticateByName',{Username:'coke',Pw:'cover-sub-token'},{}),headers={'X-Emby-Token':login.AccessToken};
- const rows=await request('/Items?Recursive=true&IncludeItemTypes=Movie',undefined,headers),id=rows.Items[0].Id;
- for(let n=0;n<2;n++) {if(n)await f.restart();const r=await fetch(f.base+'/Items/'+id+'/Images/Primary',{headers});assert.equal(r.status,200);assert.deepEqual(Buffer.from(await r.arrayBuffer()),png);}
- assert.equal(calls,4);const denied=await fetch(f.base+'/Items/'+id+'/Images/Primary');assert.equal(denied.status,401);
- const database=await fs.readFile(path.join(f.directory,'emby/emby.sqlite'));assert.equal(database.includes(Buffer.from('/watch/covers/')),false);
-});
 test('图片逐次重定向仍检查公开出口，不能借图片回退访问其它回环端口',async t=>{
  let privateHits=0;const upstream=http.createServer((_q,r)=>{privateHits++;r.end(png);});await new Promise(r=>upstream.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>upstream.close(r)));
  const f=await appFixture(t,undefined,app=>{app.get('/fixture/redirect',(_q,r)=>r.redirect('http://127.0.0.1:'+upstream.address().port+'/private'));app.get('/fixture/valid',(_q,r)=>r.type('image/png').send(png));});
@@ -168,20 +155,4 @@ test('内部HTTP助手调用方断开时终止上游连接，不留下继续等�
  const request=fetch(f.base+'/http',{method:'POST',headers:{...f.admin,'Content-Type':'application/json'},body:JSON.stringify({url:'http://127.0.0.1:'+upstream.address().port+'/hold'}),signal:controller.signal});
  const cancelled=assert.rejects(request,{name:'AbortError'});await entered;controller.abort();await cancelled;
  let timer;try{await Promise.race([ended,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('上游连接未取消')),1000);})]);}finally{clearTimeout(timer);}
-});
-
-test('Emby 普通原图超时后返回片名卡，公开候选不复用目录出口和缓存',async t=>{
- const catalogGuard=async()=>[],guards=[];
- const f=await fixture(t,{settings:{catalogTimeout:35,catalogGuard},request:async(o,guard)=>{
-  guards.push(guard);
-  if(guard===catalogGuard)await new Promise((_,reject)=>o.signal.addEventListener('abort',()=>reject(o.signal.reason),{once:true}));
-  return {status:200,data:png};
- }});
- const r=reply();
- await f.service.serveItem(context,r,f.resolved,{...item,vod_pic_fallback:undefined});
- assert.equal(f.calls[0].signal.aborted,true);assert.equal(guards[0],catalogGuard);
- assert.equal(r.mime,'image/jpeg');assert.notDeepEqual(r.bytes,defaultPoster.bytes);
- assert.equal(f.lookups.length,0);
- const web=await f.serve();assert.deepEqual(web.bytes,png);
- assert.notEqual(guards[1],catalogGuard);assert.equal(f.calls.length,2);
 });

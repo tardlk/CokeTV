@@ -2,7 +2,6 @@
 import {ref, computed, onMounted, onBeforeUnmount, defineAsyncComponent} from 'vue';
 import Icon from './Icon.vue';
 import SubscriptionPicker from './SubscriptionPicker.vue';
-import SubscriptionEmby from './SubscriptionEmby.vue';
 import AppNavigation from './AppNavigation.vue';
 import {sourceStatus} from './engine-labels.js';
 import {Toaster, toast} from 'vue-sonner';
@@ -13,7 +12,7 @@ const NetdiskManager=defineAsyncComponent(()=>import('./NetdiskManager.vue'));
 const MaintenancePanel=defineAsyncComponent(()=>import('./MaintenancePanel.vue'));
 
 export default {
-    components: {SourceWorkspace, WatchApp, NetdiskManager, MaintenancePanel, SubscriptionEmby, Icon, SubscriptionPicker, Toaster, AppNavigation},
+    components: {SourceWorkspace, WatchApp, NetdiskManager, MaintenancePanel, Icon, SubscriptionPicker, Toaster, AppNavigation},
     setup() {
         const workspaceSource = ref(null);
         const workspace = ref(null);
@@ -229,7 +228,7 @@ export default {
         async function copy(text) { try { await navigator.clipboard.writeText(text); notify('已复制'); } catch { form.value = {title: '复制链接', content: text}; modal.value = 'text'; } }
         async function preview(sub) { form.value = {title: `${sub.name} · TVBox 配置`, content: JSON.stringify(await api(`/admin/subscriptions/${sub.id}/preview`), null, 2)}; modal.value = 'text'; }
         function deleteSub(sub) { confirm('删除订阅', `删除“${sub.name}”后，原订阅链接将失效，源脚本与站点实例不受影响。`, async () => { await api(`/admin/subscriptions/${sub.id}`, undefined, 'DELETE'); await load(); }); }
-        function resetToken(sub) { confirm('重置订阅链接', '重置后需要在 TVBox 和猫影视中更新订阅链接，并在 Emby 中更新密码重新登录。', async () => { await api(`/admin/subscriptions/${sub.id}/token`, {}); await load(); modal.value=null; }); }
+        function resetToken(sub) { confirm('重置订阅链接', '重置后需要在 TVBox 和猫影视中更新订阅链接。', async () => { await api(`/admin/subscriptions/${sub.id}/token`, {}); await load(); modal.value=null; }); }
         function logout() { auth.value = ''; state.value = null; sessionStorage.removeItem('coketv-access'); }
         const modalTitle=computed(()=>modal.value==='rename'?'重命名源':modal.value==='links'?'订阅地址':modal.value==='editor'?'添加源':modal.value==='subscription'?(form.value.id?'配置订阅':'新建订阅'):form.value.title || '');
         async function loadAdminAccess() {
@@ -244,7 +243,7 @@ export default {
         onMounted(async () => { window.addEventListener('popstate', syncWatch); await syncWatch(); });
         onBeforeUnmount(() => window.removeEventListener('popstate', syncWatch));
         return {workspace,removeSelected,publicSources,watchLoading,watchError,watchApi,loadWatch,watching,openWatch,requiresSetup,accessLoading,newPassword,confirmPassword,createPassword,requestFile,renameSource,saveName,pageSize,openLinks,modalTitle, workspaceSource, closeWorkspace, api, state, page, query, engine, selected, currentPage, totalPages, visible, filtered, sources, scriptRows, enabledCount, auth, login, loginError, busy, modal, form, confirming,
-            action, signIn, toggle, selectVisible, switchSource, setHomeSource, batch, editScript, newScript, saveScript, upload, removeSource, openSubscription, saveSubscription, subscriptionBase, subscriptionUrl, catSubscriptionUrl, copy, preview, deleteSub, resetToken, logout, acceptConfirm, load, download, appVersion};
+            action, signIn, toggle, selectVisible, switchSource, setHomeSource, batch, editScript, newScript, saveScript, upload, removeSource, openSubscription, saveSubscription, subscriptionUrl, catSubscriptionUrl, copy, preview, deleteSub, resetToken, logout, acceptConfirm, load, download, appVersion};
     }
 };
 </script>
@@ -307,13 +306,12 @@ export default {
 
     <form v-if="modal==='rename'" @submit.prevent="action(saveName,'名称已更新')"><FieldGroup><Field><FieldLabel for="source-name">名称</FieldLabel><Input id="source-name" v-model="form.name" required maxlength="200" /></Field></FieldGroup><DialogFooter class="mt-6"><Button type="button" variant="outline" @click="modal=null">取消</Button><Button type="submit" :disabled="busy">{{busy?'保存中…':'保存名称'}}</Button></DialogFooter></form>
     <form v-else-if="modal==='editor'" @submit.prevent="action(saveScript,'源已创建')"><FieldGroup><Field><FieldLabel for="new-name">脚本名</FieldLabel><Input id="new-name" v-model="form.name" required maxlength="176" placeholder="例如：我的影视源" /></Field></FieldGroup><DialogFooter class="mt-6"><Button type="button" variant="outline" @click="modal=null">取消</Button><Button type="submit" :disabled="busy">{{busy?'创建中…':'保存'}}</Button></DialogFooter></form>
-    <form id="subscription-form" v-else-if="modal==='subscription'" @submit.prevent="action(saveSubscription,'订阅已保存')"><FieldGroup class="gap-4"><Field><FieldLabel for="subscription-name">订阅名称</FieldLabel><Input id="subscription-name" v-model="form.name" placeholder="订阅名称" required /></Field><Field><FieldLabel for="subscription-description">描述</FieldLabel><Textarea id="subscription-description" v-model="form.description" rows="2" placeholder="订阅描述信息" /></Field><Field><FieldLabel for="subscription-token">访问令牌</FieldLabel><Input id="subscription-token" v-model="form.token" :placeholder="form.id ? '填写访问令牌' : '留空自动生成'" :required="!!form.id" maxlength="200" pattern="[A-Za-z0-9_-]{1,200}" autocomplete="off" spellcheck="false" /><FieldDescription>支持1–200位字母、数字、短横线和下划线。新建时留空自动生成；修改后需在 TVBox 和猫影视更新链接，并在 Emby 更新密码重新登录。</FieldDescription></Field><Field orientation="horizontal"><Checkbox id="subscription-enabled" v-model="form.enabled" /><FieldLabel for="subscription-enabled">启用订阅</FieldLabel></Field><SubscriptionPicker :sources="sources" v-model="form.instances" /></FieldGroup></form>
+    <form id="subscription-form" v-else-if="modal==='subscription'" @submit.prevent="action(saveSubscription,'订阅已保存')"><FieldGroup class="gap-4"><Field><FieldLabel for="subscription-name">订阅名称</FieldLabel><Input id="subscription-name" v-model="form.name" placeholder="订阅名称" required /></Field><Field><FieldLabel for="subscription-description">描述</FieldLabel><Textarea id="subscription-description" v-model="form.description" rows="2" placeholder="订阅描述信息" /></Field><Field><FieldLabel for="subscription-token">访问令牌</FieldLabel><Input id="subscription-token" v-model="form.token" :placeholder="form.id ? '填写访问令牌' : '留空自动生成'" :required="!!form.id" maxlength="200" pattern="[A-Za-z0-9_-]{1,200}" autocomplete="off" spellcheck="false" /><FieldDescription>支持1–200位字母、数字、短横线和下划线。新建时留空自动生成；修改后需在 TVBox 和猫影视更新链接。</FieldDescription></Field><Field orientation="horizontal"><Checkbox id="subscription-enabled" v-model="form.enabled" /><FieldLabel for="subscription-enabled">启用订阅</FieldLabel></Field><SubscriptionPicker :sources="sources" v-model="form.instances" /></FieldGroup></form>
     <div v-else-if="modal==='links'" class="subscription-address">
       <Tabs default-value="tvbox">
-        <TabsList class="w-full"><TabsTrigger value="tvbox" class="flex-1"><Icon name="monitor" :size="16" />TVBox</TabsTrigger><TabsTrigger value="cat" class="flex-1"><Icon name="rss" :size="16" />猫影视</TabsTrigger><TabsTrigger value="emby" class="flex-1"><Icon name="play" :size="16" />Emby</TabsTrigger></TabsList>
+        <TabsList class="w-full"><TabsTrigger value="tvbox" class="flex-1"><Icon name="monitor" :size="16" />TVBox</TabsTrigger><TabsTrigger value="cat" class="flex-1"><Icon name="rss" :size="16" />猫影视</TabsTrigger></TabsList>
         <TabsContent value="tvbox"><FieldGroup class="gap-4 mt-5"><Field><FieldLabel>影视 / TVBox</FieldLabel><div class="subscription-link"><Input :model-value="subscriptionUrl(form)" readonly aria-label="订阅链接" /><Button variant="secondary" size="icon" aria-label="复制订阅链接" @click="copy(subscriptionUrl(form))"><Icon name="copy" /></Button></div></Field></FieldGroup><div class="flex gap-2 mt-4"><Button variant="outline" size="sm" @click="action(()=>preview(form))"><Icon name="braces" />预览配置</Button><Button variant="outline" size="sm" @click="resetToken(form)">重置链接</Button></div></TabsContent>
         <TabsContent value="cat"><FieldGroup class="gap-4 mt-5"><Field><FieldLabel>猫影视 / Miraplay</FieldLabel><div class="subscription-link"><Input :model-value="catSubscriptionUrl(form)" readonly aria-label="猫影视订阅链接" /><Button variant="secondary" size="icon" aria-label="复制猫影视订阅链接" @click="copy(catSubscriptionUrl(form))"><Icon name="copy" /></Button></div><FieldDescription>在支持 Node.js 源的猫影视或 Miraplay 中导入此链接。手机需能访问此服务，电脑或服务器需保持运行。</FieldDescription><FieldDescription>增减源或调整顺序后，在播放器刷新订阅。链接含访问凭证，请妥善保管。</FieldDescription></Field></FieldGroup><div class="flex gap-2 mt-4"><Button variant="outline" size="sm" @click="resetToken(form)">重置链接</Button></div></TabsContent>
-        <TabsContent value="emby"><SubscriptionEmby :subscription="form" :base-url="subscriptionBase()" :api="api" @copy="copy" /></TabsContent>
       </Tabs>
     </div>
     <div v-else-if="modal==='text'"><pre class="result-code">{{form.content}}</pre><DialogFooter class="mt-4"><Button variant="outline" @click="copy(form.content)">复制内容</Button><Button @click="modal=null">完成</Button></DialogFooter></div>

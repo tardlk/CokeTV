@@ -31,8 +31,7 @@ export function playbackHeaders(value) {
 //                    allowPrivate:false，仍使用现有订阅 allowlist 语义，仅豁免 CokeTV
 //                    自身精确 origin。不能访问 localhost / RFC1918 / link-local。
 //   trusted       —— 由 allowPrivateTargets + targetAllowlist 决定能否访问私网。
-//                    只有管理员、内部源运行时，以及经反证确认 URL 不可被客户端控制
-//                    的服务端绑定媒体会话才用它。
+//                    仅供管理员和内部源运行时及其派生票据使用。
 // 默认取最严的一侧：将来新增 mint 点时若忘记标注，得到的是 public，而不是悄悄升级。
 // 显式白名单：只承认这三种取值，undefined / null / 任何其他字符串一律落到 public。
 const EGRESS_VALUES = new Set(['public', 'subscription', 'trusted']);

@@ -151,7 +151,7 @@ export async function createDrpy3Engine(root) {
     }
     engine.play = async (file, env, ...args) => {
         const result = await (await init(file, env)).play(...args);
-        // TVBox can retain every named quality; the shared web/Emby path needs a primary URL.
+        // TVBox can retain every named quality; the web player needs a primary URL.
         if (result && !result.url && Array.isArray(result.urls)) {
             const url = result.urls.find((value, index) => index % 2 === 1 && typeof value === 'string' && value);
             if (url) return {...result, url};

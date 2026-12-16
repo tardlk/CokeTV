@@ -1,27 +1,23 @@
 import {createHash} from 'node:crypto';
 import {redactLogMessage} from './logging.js';
 import {sourceOperation} from './source-operation.js';
-import {clientInfo} from './emby/auth.js';
 
 const labels = {home: '首页', homeVod: '推荐', category: '分类', search: '搜索', detail: '详情', play: '取链', proxy: '源代理', action: '交互', refresh: '重新加载', parse: '解析'};
 export const operationLabel = value => labels[value] || '请求';
 const text = (value, max = 200) => redactLogMessage(String(value ?? '')).replace(/[\r\n\x00-\x1f]/g, ' ').slice(0, max);
 const hash = value => createHash('sha256').update(value).digest('hex');
-const fields = ['requestId', 'clientIp', 'protocol', 'client', 'device', 'userAgent', 'source', 'sourceName', 'subscription', 'title', 'episode'];
+const fields = ['requestId', 'clientIp', 'protocol', 'client', 'userAgent', 'source', 'sourceName', 'subscription', 'title', 'episode'];
 export const activityFields = value => Object.fromEntries(fields.flatMap(key => value?.[key] ? [[key, text(value[key], key === 'userAgent' ? 256 : 200)]] : []));
 
 function routeInfo(route) {
-    if (!route || route.startsWith('/admin/') || /\/images\//i.test(route)) return null;
-    const media = /\/watch\/media\/|^\/proxy\/|^\/mediaProxy$|^\/req\/|^\/(?:m3u8-proxy|unified-proxy|file-proxy)\/|\/media\/|\/(?:emby\/)?Videos\//i.test(route);
+    if (!route || route.startsWith('/admin/')) return null;
+    const media = /\/watch\/media\/|^\/proxy\/|^\/mediaProxy$|^\/req\/|^\/(?:m3u8-proxy|unified-proxy|file-proxy)\/|\/media\//i.test(route);
     const protocol = route.startsWith('/cat/') ? '猫影视' : route.startsWith('/watch/') ? '网页'
-        : /^\/(?:tvbox|s|subscription|config|api)(?:\/|$)/.test(route) ? 'TVBox'
-        : /^\/(?:emby\/)?(?:Users|Items|Shows|Media|Videos|Sessions|Library|System|DisplayPreferences|Search)\b/i.test(route) ? 'Emby' : '媒体';
+        : /^\/(?:tvbox|s|subscription|config|api)(?:\/|$)/.test(route) ? 'TVBox' : '媒体';
     if (media) return {category: 'playback', protocol, operation: '媒体请求'};
-    if (route.startsWith('/cat/') || protocol === 'TVBox' || protocol === '网页' || protocol === 'Emby') {
-        return {category: 'client', protocol, operation: /AuthenticateByName$/i.test(route) ? '登录'
-            : /\/tvbox\/|^\/s\/|^\/subscription\/|^\/config|\/manifest$|\/:file$/.test(route) ? '订阅获取'
-            : /PlaybackInfo$/i.test(route) ? '播放信息' : /\/Sessions\/Playing\/Stopped$/i.test(route) ? '停止播放'
-            : /\/Sessions\/Playing\/Progress$/i.test(route) ? '播放进度' : /\/Sessions\/Playing$/i.test(route) ? '开始播放' : '访问'};
+    if (protocol !== '媒体') {
+        const subscription = /\/tvbox\/|^\/s\/|^\/subscription\/|^\/config|\/manifest$|\/:file$/.test(route);
+        return {category: 'client', protocol, operation: subscription ? '订阅获取' : '访问'};
     }
     return null;
 }
@@ -31,25 +27,22 @@ function routeInfo(route) {
 export function createActivityLog(write, {now = Date.now, intervalMs = 30000, maxGroups = 1000, maxTitles = 10000} = {}) {
     const groups = new Map(), titles = new Map();
     function clean(request, value) {
-        const auth = [request.headers?.authorization, request.headers?.['x-emby-authorization'], request.query?.['X-Emby-Authorization']];
+        const auth = request.headers?.authorization || '';
         const secrets = [request.query?.token, request.body?.token, request.query?.api_key, request.query?.ApiKey, request.query?.AccessToken,
-            request.params?.credential, request.params?.ticket, request.headers?.['x-emby-token'], request.headers?.['x-mediabrowser-token'],
-            request.body?.Pw, request.body?.pw, request.body?.Password,
-            ...auth.flatMap(raw => typeof raw === 'string' ? [...raw.matchAll(/\bToken\s*=\s*"([^"\r\n]*)"/gi)].map(m => m[1]) : [])]
+            request.params?.credential, request.params?.ticket,
+            request.body?.password, request.body?.Password,
+            ...Array.from(String(auth).matchAll(/\bToken\s*=\s*"([^"\r\n]*)"/gi), m => m[1])]
             .filter(value => typeof value === 'string' && value.length >= 4);
         return text(secrets.reduce((s, secret) => s.split(secret).join('[redacted]'), String(value ?? '')), 256);
     }
     function context(request) {
         if (request.activity) return activityFields(Object.fromEntries(fields.map(key => [key, clean(request, request.activity[key])])));
         const info = routeInfo(request.routeOptions?.url || '');
-        let identification = {};
-        try { identification = clientInfo(request); } catch { /* Invalid auth headers must not break logging. */ }
         const userAgent = request.headers?.['user-agent'] || '';
         request.activity = {
             requestId: text(request.id, 80), clientIp: text(request.ip || request.raw?.socket?.remoteAddress || '', 80).replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i, '$1'),
             protocol: info?.protocol || (request.routeOptions?.url?.startsWith('/admin') ? '管理后台' : '内部'),
-            client: clean(request, identification.Client && identification.Client !== 'Emby' ? identification.Client : userAgent || (info?.protocol === 'Emby' ? 'Emby' : '未知客户端')),
-            device: clean(request, identification.DeviceName !== '播放器' ? identification.DeviceName : ''), userAgent: clean(request, userAgent),
+            client: clean(request, userAgent || '未知客户端'), userAgent: clean(request, userAgent),
         };
         return context(request);
     }
@@ -110,7 +103,6 @@ export function createActivityLog(write, {now = Date.now, intervalMs = 30000, ma
     const timer = setInterval(flush, intervalMs); timer.unref?.();
     return {
         context, bind, remember, sample, flush,
-        identify(request, value) { context(request); Object.assign(request.activity, activityFields(Object.fromEntries(fields.map(key => [key, clean(request, value[key])])))); return context(request); },
         close() { clearInterval(timer); flush(); titles.clear(); },
         playback(request, instance, query, delivery) {
             const meta = bind(request, instance, query);

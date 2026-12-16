@@ -71,13 +71,6 @@ export class NetdiskService {
         this.inflight.set(key, pending);
         try { return await pending; } finally { this.inflight.delete(key); }
     }
-    // Internal stable locator only; never serialize it into public source responses.
-    identity(reference, source) {
-        const match = typeof reference === 'string' && reference.match(/^coketv-netdisk:(115|guangya):([A-Za-z0-9_-]{43})$/);
-        const entry = match && this.refs.get(match[2]);
-        if (!entry || entry.source !== source || entry.provider !== match[1] || !this.current(entry.revision)) throw fail('网盘分集引用已过期，请刷新详情', 403);
-        return JSON.stringify([entry.provider, entry.file.shareCode || entry.file.shareId, String(entry.file.fileId)]);
-    }
     async resolve(reference, source, options = {}) {
         const match = typeof reference === 'string' && reference.match(/^coketv-netdisk:(115|guangya):([A-Za-z0-9_-]{43})$/);
         const id = match ? match[2] : '';

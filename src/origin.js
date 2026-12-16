@@ -1,8 +1,7 @@
 // 统一的管理写接口「跨站请求」防护。
 //
 // 设计目标（见 SECURITY.md「管理接口」一节）：
-//   * 所有 /admin/* 的非安全方法（POST/PUT/PATCH/DELETE）走同一套来源判定，
-//     不再让 netdisk / emby 各维护一份。
+//   * 所有 /admin/* 的非安全方法（POST/PUT/PATCH/DELETE）走同一套来源判定。
 //   * 规则固定为三档：
 //       Sec-Fetch-Site: cross-site        → 一律拒绝
 //       带 Origin                         → 必须精确等于同源

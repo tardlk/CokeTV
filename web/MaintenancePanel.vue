@@ -12,7 +12,7 @@ const categories = [{value: 'all', label: '全部类型'}, {value: 'client', lab
 const categoryText = entry => categories.find(item => item.value === (entry.category || 'system'))?.label || '系统';
 const filtered = computed(() => logs.value.filter(entry => (level.value === 'all' || entry.level === level.value) &&
     (category.value === 'all' || (entry.category || 'system') === category.value) &&
-    (!keyword.value || [entry.message, entry.source, entry.sourceName, entry.clientIp, entry.client, entry.device, entry.protocol, entry.subscription, entry.title, entry.episode, entry.requestId].join(' ').toLowerCase().includes(keyword.value.toLowerCase()))));
+    (!keyword.value || [entry.message, entry.source, entry.sourceName, entry.clientIp, entry.client, entry.protocol, entry.subscription, entry.title, entry.episode, entry.requestId].join(' ').toLowerCase().includes(keyword.value.toLowerCase()))));
 const sizeText = value => value < 1024 ? `${value} B` : value < 1048576 ? `${(value / 1024).toFixed(1)} KB` : `${(value / 1048576).toFixed(1)} MB`;
 const timeText = value => new Intl.DateTimeFormat('zh-CN', {dateStyle: 'medium', timeStyle: 'medium'}).format(new Date(value));
 const clock = value => value ? new Date(value).toLocaleTimeString('zh-CN', {hour12: false}) : '';
@@ -68,7 +68,7 @@ onUnmounted(() => clearInterval(refreshTimer));
           <div class="log-content">
             <span class="log-message">{{entry.message}}</span>
             <div v-if="entry.clientIp || entry.sourceName || entry.requestId" class="log-details">
-              <span v-if="entry.clientIp">{{entry.clientIp}}</span><span v-if="entry.client">{{entry.client}}</span><span v-if="entry.device">{{entry.device}}</span>
+              <span v-if="entry.clientIp">{{entry.clientIp}}</span><span v-if="entry.client">{{entry.client}}</span>
               <span v-if="entry.sourceName || entry.source">源：{{entry.sourceName || entry.source}}</span><span v-if="entry.subscription">订阅：{{entry.subscription}}</span>
               <span v-if="entry.title">{{entry.title}} {{entry.episode || ''}}</span><span v-if="entry.requestId">请求 {{entry.requestId}}</span>
               <span v-if="entry.statuses">状态 {{Object.entries(entry.statuses).map(([status, count]) => `${status} × ${count}`).join('，')}}</span>

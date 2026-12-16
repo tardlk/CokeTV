@@ -105,20 +105,17 @@ test('真实媒体连接中断记录客户端取消，正常响应只记录一�
     assert.equal(logs.filter(entry => entry.event === 'client.request').length, 1);
 });
 
-test('Emby小写兼容入口保留客户端设备标识，头和路径中的凭据均不入日志', async t => {
+test('猫影视路径令牌即使出现在客户端标识里也不写入日志', async t => {
     const logs = [], activity = createActivityLog(entry => logs.push(entry));
     const app = Fastify(); activity.hooks(app, () => false);
-    app.post('/emby/users/authenticatebyname', request => { activity.bind(request, null, null, {name: '卧室', token: request.body.Pw}); return {ok: true}; });
     app.get('/cat/:credential/manifest', () => ({}));
-    app.get('/emby/items/:itemId/images/:imageType', () => 'image');
     t.after(async () => { await app.close(); activity.close(); });
     const token = 'private-session-token';
-    await app.inject({method: 'POST', url: '/emby/users/authenticatebyname', headers: {'x-emby-authorization': `MediaBrowser Client="Infuse", Device="iPhone", Token="${token}"`, 'user-agent': token}, payload: {Pw: 'private-password'}});
     await app.inject({url: `/cat/${token}/manifest`, headers: {'user-agent': 'x'.repeat(240) + token}});
-    await app.inject('/emby/items/one/images/primary');
-    assert.equal(logs.length, 2); assert.equal(logs[0].client, 'Infuse'); assert.equal(logs[0].device, 'iPhone');
-    assert.equal(logs[0].operation, '登录'); assert.equal(logs[1].protocol, '猫影视');
-    assert.ok(!JSON.stringify(logs).includes('private-session')); assert.ok(!JSON.stringify(logs).includes('private-password'));
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0].protocol, '猫影视');
+    assert.equal(logs[0].operation, '订阅获取');
+    assert.ok(!JSON.stringify(logs).includes('private-session'));
 });
 
 test('响应头已发出后的媒体流错误仍被记录，不误报客户端取消', async t => {

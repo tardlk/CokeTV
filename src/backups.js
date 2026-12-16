@@ -33,7 +33,7 @@ function runZipWorker(files, output) {
 }
 
 export class Backups {
-    constructor(directory, {keep = 7, intervalMs = 24 * 3600000, maxTotalBytes = MAX_TOTAL_BYTES, now = Date.now, onLog, extraFiles} = {}) {
+    constructor(directory, {keep = 7, intervalMs = 24 * 3600000, maxTotalBytes = MAX_TOTAL_BYTES, now = Date.now, onLog} = {}) {
         if (!directory) throw new TypeError('备份目录不能为空');
         this.root = path.resolve(directory);
         this.directory = path.join(this.root, 'backups');
@@ -42,7 +42,6 @@ export class Backups {
         this.maxTotalBytes = maxTotalBytes;
         this.now = now;
         this.onLog = onLog || (() => {});
-        this.extraFiles = typeof extraFiles === 'function' ? extraFiles : null;
         this.pending = null;
         this.timers = [];
     }
@@ -59,11 +58,6 @@ export class Backups {
         this.timers.push(first, repeat);
         return this;
     }
-
-    // SQLite cannot be captured by a plain file copy while it is open, so
-    // Emby's database is produced by a consistent VACUUM INTO in the app layer
-    // and added through this callback.
-    setExtraFiles(callback) { this.extraFiles = typeof callback === 'function' ? callback : null; }
 
     close() {
         for (const timer of this.timers) clearTimeout(timer);
@@ -112,7 +106,6 @@ export class Backups {
         const target = path.join(this.directory, name);
         const temporary = `${target}.${randomBytes(4).toString('hex')}.tmp`;
         const files = [];
-        const cleanup = [];
         let total = 0;
         const add = async relative => {
             const file = path.join(this.root, relative);
@@ -132,17 +125,6 @@ export class Backups {
         try {
             await fs.mkdir(this.directory, {recursive: true, mode: 0o700});
             for (const root of SNAPSHOT_ROOTS) await add(root);
-            for (const item of await this.extraFiles?.() || []) {
-                if (!item || typeof item.name !== 'string' || typeof item.path !== 'string') continue;
-                let stat;
-                try { stat = await fs.stat(item.path); }
-                catch (error) { if (error.code === 'ENOENT') continue; throw error; }
-                if (!stat.isFile()) continue;
-                total += stat.size;
-                if (total > this.maxTotalBytes) throw fail('数据目录过大，未创建快照', 507);
-                files.push({name: item.name.split(path.sep).join('/'), path: item.path, size: stat.size});
-                if (item.cleanup) cleanup.push(item.path);
-            }
             await runZipWorker(files, temporary);
             await fs.chmod(temporary, 0o600);
             await fs.rename(temporary, target);
@@ -155,8 +137,6 @@ export class Backups {
             await fs.rm(temporary, {force: true}).catch(() => {});
             this.onLog({level: 'error', source: 'backup', message: `创建数据快照失败：${error.message}`});
             throw error;
-        } finally {
-            for (const file of cleanup) await fs.rm(file, {force: true}).catch(() => {});
         }
     }
 
