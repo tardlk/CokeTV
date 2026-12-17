@@ -58,6 +58,33 @@ test('仅接受drpy3源标记，拒绝旧脚本和已移除的采集生成器入
     assert.equal(isDrpy3Source("import {createCmsSource} from 'coketv/cms'; export default createCmsSource({});"),false);
 });
 
+test('脚本规范中的示例可离线导入，按年份筛选并从搜索结果取链', async t => {
+    const guide = await fs.readFile(new URL('../docs/SOURCE_DEVELOPMENT.md', import.meta.url), 'utf8');
+    const example = guide.match(/^### 可运行示例\s+[^#]*?```js\r?\n([\s\S]*?)^```/m)?.[1];
+    assert.ok(example, '找不到完整的示例脚本');
+    const {app, api} = await environment(t);
+    const zip = new AdmZip();
+    zip.addFile('example.js', Buffer.from(example));
+    await importBundle(app.store, zip.toBuffer());
+    const [source] = app.store.state.instances;
+    assert.ok(source.searchable && source.filterable);
+    const home = await api(source.id);
+    assert.equal(home.list.length, 2);
+    const tid = home.class[0].type_id;
+    const [year] = home.filters[tid];
+    const ext = Buffer.from(JSON.stringify({[year.key]: year.value[0].v})).toString('base64');
+    const filtered = await api(source.id, {ac: 'list', t: tid, ext});
+    assert.deepEqual(filtered.list.map(item => item.vod_name), ['远行']);
+    assert.deepEqual((await api(source.id, {wd: '山海', pg: 2})).list, []);
+    const results = await api(source.id, {wd: '山海'});
+    assert.deepEqual(results.list.map(item => item.vod_name), ['山海']);
+    const [item] = (await api(source.id, {ac: 'detail', ids: results.list[0].vod_id})).list;
+    const [, play] = item.vod_play_url.split('$');
+    const media = await api(source.id, {flag: item.vod_play_from, play});
+    assert.equal(media.parse, 0);
+    assert.equal(media.url, 'https://example.invalid/m1-main.mp4');
+});
+
 test('drpy3六环节、批量详情、代理二进制、工具全局与公开/订阅入口',async t=>{
     const {app,api,authorization}=await environment(t);
     const script=await app.store.saveScript('dr3','contract.js',code),id=script.id;
