@@ -275,6 +275,32 @@ describe('网页观影流程', () => {
         expect(new URLSearchParams(location.search).get('vod')).toBe('a-1');
     });
 
+    it.each(['首页', '手动搜索'])('同时支持跨源点击和本源搜索时，%s 的搜索结果直接开详情', async entry => {
+        const mixed = [{...sources[0], navigation: true}];
+        const result = {vod_id: 'one', vod_name: '样本电影'};
+        api.mockImplementation(async url => {
+            if (url.startsWith('/watch/search?')) return {groups: [{source: mixed[0], results: [result]}]};
+            if (url.includes('ac=detail')) return {list: [detail]};
+            if (url.endsWith('/play')) return {url: '/watch/media/fixture', type: 'm3u8'};
+            return {class: [], list: [result], banner: []};
+        });
+        await start('/watch?source=a', mixed);
+        if (entry === '首页') {
+            await wrapper.get('.watch-video-card button').trigger('click');
+        } else {
+            await wrapper.get('[aria-label="搜索影片"]').setValue('样本');
+            await wrapper.get('form').trigger('submit');
+        }
+        await flushPromises();
+        expect(new URLSearchParams(location.search).has(entry === '首页' ? 'nav' : 'search')).toBe(true);
+        await wrapper.get('.watch-video-card button').trigger('click');
+        await flushPromises();
+        expect(location.pathname).toBe('/watch/play');
+        expect(api.mock.calls.filter(([url]) => url.includes('wd='))).toHaveLength(1);
+        expect(api.mock.calls.some(([url]) => url === '/watch/sources/a?ac=detail&ids=one')).toBe(true);
+        expect(api.mock.calls.at(-1)[0]).toBe('/watch/sources/a/play');
+    });
+
     it('等待其余源时可打开先返回的影片并取消剩余搜索', async () => {
         const navigationSources = [...sources, {id: 'nav', name: '导航热播', enabled: true, navigation: true}];
         let searchSignal;

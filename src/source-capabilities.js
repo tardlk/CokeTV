@@ -51,6 +51,8 @@ export function sourceCapabilities(code) {
         }
         return undefined;
     }
+    const source = resolve(exported);
+    if (source?.type === 'CallExpression' && source.callee.name === 'defineSource') exported = source.arguments[0];
     const rule = property(exported, 'rule') ?? bindings.get('rule');
     const meta = property(exported, 'meta');
     for (const name of Object.keys(defaults)) for (const holder of [rule, meta]) {
@@ -58,6 +60,15 @@ export function sourceCapabilities(code) {
         if (typeof declared === 'boolean' || typeof declared === 'number' && Number.isFinite(declared) && declared >= 0 ||
             typeof declared === 'string' && /^(?:\d+|true|false)$/.test(declared)) {
             defaults[name] = declared !== false && declared !== 'false' && Number(declared) !== 0;
+            break;
+        }
+    }
+    // Only sync explicit declarations on startup. Legacy scripts may have a
+    // stored flag but no statically readable metadata.
+    for (const holder of [meta, rule, exported]) {
+        const navigation = value(property(holder, 'navigation'));
+        if (typeof navigation === 'boolean' || navigation === 0 || navigation === 1) {
+            defaults.navigation = Boolean(navigation);
             break;
         }
     }

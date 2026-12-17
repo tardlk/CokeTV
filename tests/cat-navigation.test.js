@@ -75,9 +75,64 @@ test('猫影视导航：单击首页、分类只聚合当前订阅，线路、�
     assert.equal((await call('detail',{id:card.vod_id})).statusCode, 422);
 });
 
+test('同一源既能点击片名跨源搜索，也能返回本源可播放结果，猫影视不重复搜索', async t => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'coketv-mixed-'));
+    const app = await createApp({directory});
+    t.after(async () => { await app.close(); await fs.rm(directory, {recursive: true, force: true}); });
+    const script = await app.store.saveScript('dr3', 'mixed.js', `
+        const item = {vod_id: 'cn1.original', vod_name: '山海'};
+        const longId = 'x'.repeat(10000);
+        export default {
+            meta: {navigation: true, searchable: true, filterable: false, title: '片库', lang: 'dr3'},
+            rule: {},
+            async home() { return {class: [], list: [item]}; },
+            async search(ctx, wd) { return {list: wd === '山海' ? [item] : [{...item, vod_id: longId}]}; },
+            async detail(ctx, id) {
+                if (id !== item.vod_id && id !== longId) throw Error('原始影片 ID 丢失');
+                return {list: [{...item, vod_play_from: '原画', vod_play_url: '正片$cp1.original'}]};
+            },
+            async play(ctx, flag, id) {
+                if (flag !== '原画' || id !== 'cp1.original') throw Error('未还原线路或分集');
+                return {parse: 0, url: 'https://fixture.invalid/mixed.mp4'};
+            }
+        };`);
+    const sub = app.store.state.subscriptions[0];
+    sub.instances = [script.id];
+    const [site] = (await app.inject('/tvbox/' + sub.token)).json().sites;
+    assert.equal(site.indexs, 1);
+    assert.equal(site.searchable, 1);
+    const web = await app.inject({url: '/watch/search', query: {wd: '山海'}});
+    assert.deepEqual(web.json().groups.map(g => g.results[0].vod_id), ['cn1.original']);
+    const root = '/cat/' + sub.token + '/api/' + script.id + '/';
+    const call = (action, payload = {}) => app.inject({method: 'POST', url: root + action, payload});
+    const home = (await call('home')).json().list[0];
+    const found = (await call('search', {wd: '山海'})).json().list[0];
+    assert.notEqual(home.vod_id, found.vod_id);
+    const methods = [];
+    const run = app.runner.run.bind(app.runner);
+    app.runner.run = (...args) => { methods.push(args[1].wd ? 'search' : 'detail'); return run(...args); };
+    const response = await call('detail', {id: [home.vod_id, found.vod_id]});
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(methods, ['search', 'detail', 'detail']);
+    const list = response.json().list;
+    assert.deepEqual(list.map(v => v.vod_play_from), ['片库 · 原画', '原画']);
+    for (const vod of list) {
+        const id = vod.vod_play_url.split('$')[1];
+        const played = await call('play', {id, flag: vod.vod_play_from});
+        assert.equal(played.statusCode, 200, played.body);
+        assert.ok(new URL(played.json().url).pathname.includes('/media/' + script.id + '/'));
+    }
+    const long = (await call('search', {wd: '长标识'})).json().list[0].vod_id;
+    assert.equal((await call('detail', {id: long})).statusCode, 200);
+    assert.equal((await call('detail', {id: long + 'x'})).statusCode, 400);
+    app.store.state.instances[0].searchable = false;
+    assert.equal((await call('detail', {id: found.vod_id})).statusCode, 403);
+    assert.equal((await call('play', {id: list[1].vod_play_url.split('$')[1]})).statusCode, 403);
+});
+
 test('猫影视导航：片名与年份须吻合，依次换批，忽略空线路和不支持搜索的源', async () => {
     const values = ['片单','禁用','不可搜','同名旧版','相似片名','无分集','匹配','匹配二','无关详情','后续'];
-    const instances = values.map(id => ({id,name:id,scriptId:id,navigation:id==='片单',enabled:id!=='禁用',searchable:id!=='不可搜'}));
+    const instances = values.map(id => ({id,name:id,scriptId:id,navigation:id==='片单',enabled:id!=='禁用',searchable:id!=='不可搜' && id!=='片单'}));
     const store = {state:{instances,scripts:values.map(id=>({id,engine:'dr3'}))},resolve:id=>({id})};
     const req = {sourceSignal:new AbortController().signal};
     const entry = {vod_name:'示例 第一季',vod_year:'2024'};

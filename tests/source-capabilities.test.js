@@ -4,7 +4,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {sourceCapabilities} from '../src/source-capabilities.js';
-import {Store} from '../src/store.js';
+import {Store, metadata} from '../src/store.js';
+import {sourceTemplate} from '../src/source-templates.js';
 import {createApp} from '../src/server.js';
 
 const source = (searchable, filterable) => `export default {meta:{title:'声明样本',lang:'dr3'},rule:{searchable:${searchable},filterable:${filterable}},search:async()=>({list:[{vod_id:'one',vod_name:'搜索结果'}]}),home:async()=>({class:[],filters:{}})};`;
@@ -27,6 +28,55 @@ test('注释、示例字符串、正则与无关对象不改变能力；解析�
     assert.deepEqual(sourceCapabilities(code), {searchable:true,filterable:false});
     assert.equal(globalThis.__capabilitySideEffect, undefined);
     assert.deepEqual(sourceCapabilities(`const rule={searchable:false,filterable:true};export default {rule};`), {searchable:false,filterable:true});
+});
+
+test('导航按声明识别，忽略注释、示例和无关对象，兼容旧写法', () => {
+    const noise = `// navigation: true
+        const sample = "navigation: true";
+        const unrelated = {navigation: 1};
+        throw new Error('不得执行脚本');`;
+    const navigation = code => metadata(noise + code, '测试').navigation;
+    assert.equal(navigation('export default {meta:{lang:"dr3"}}'), false);
+    assert.equal(navigation('export default {meta:{navigation:false},rule:{navigation:1}}'), false);
+    assert.equal(navigation("const meta={'navigation':true}; export default {meta}"), true);
+    assert.equal(navigation('export default defineSource({meta:{navigation:1}})'), true);
+    assert.equal(navigation('export default {rule:{navigation:true}}'), true);
+    assert.equal(navigation('module.exports={navigation:1,rule:{}}'), true);
+});
+
+test('新建模板开头显式声明三个开关，保存和重启时同步导航类型', async t => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'coketv-nav-declaration-'));
+    t.after(() => fs.rm(directory, {recursive: true, force: true}));
+    const store = await new Store(directory).init();
+    const code = sourceTemplate('dr3', '片单');
+    const lines = code.trim().split('\n').map(line => line.trim());
+    assert.deepEqual(lines.slice(0, 2), ['export default {', 'meta: {']);
+    const keys = ['navigation', 'searchable', 'filterable'];
+    for (const [index, key] of keys.entries()) {
+        assert.ok(lines[index + 2].startsWith(key + ': false,'));
+        assert.match(lines[index + 2], /\/\/.*\p{Script=Han}/u);
+        assert.equal(code.split(key + ':').length, 2);
+    }
+    for (let mask = 0; mask < 8; mask++) {
+        const expected = Object.fromEntries(keys.map((key, i) => [key, Boolean(mask & (1 << i))]));
+        const variant = code.replace(/(\w+): false/g, (_, key) => key + ': ' + expected[key]);
+        assert.deepEqual(sourceCapabilities(variant), expected);
+    }
+    const save = text => store.saveScript('dr3', 'list.js', text);
+    await save(code);
+    const [item] = store.state.instances;
+    assert.deepEqual([item.navigation, item.searchable, item.filterable], [false, false, false]);
+    const shared = {...item, id: 'shared', name: '另一个片单'};
+    store.state.instances.push(shared);
+    await save(code.replace('navigation: false', 'navigation: true'));
+    assert.ok(item.navigation && shared.navigation);
+    await save(code + '\n// navigation: true');
+    assert.equal(item.navigation, false);
+    assert.equal(shared.navigation, false);
+    item.navigation = true;
+    await store.persist();
+    const next = await new Store(directory).init();
+    assert.deepEqual(next.state.instances.map(i => [i.name, i.navigation]), [['片单', false], ['另一个片单', false]]);
 });
 
 test('保存脚本同步能力并保留源名、启用状态、参数、ENV和订阅', async t => {

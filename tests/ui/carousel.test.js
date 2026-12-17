@@ -30,9 +30,9 @@ beforeEach(() => {
 afterEach(() => { wrapper?.unmount(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.innerHTML = ''; });
 async function start(slides = items) { wrapper = mount(WatchCarousel, {props: {items: slides}}); await flushPromises(); }
 describe('首页轮播交互', () => {
-    it('导航脚本同时提供轮播与列表，不请求内置热播接口，换源后分别处理', async () => {
-        const api = vi.fn(async url => url === '/watch/banner' ? {banner: items.slice(1)} : {class: [], list: [{vod_id:'one',vod_name:'脚本推荐'}], banner: items.slice(0,1)});
-        const sources = [{id:'a',name:'导航',enabled:true,navigation:true}, {id:'b',name:'普通源',enabled:true,searchable:true}];
+    it.each([true, false])('优先显示脚本轮播，切换到未提供轮播的源才请求系统推荐（navigation=%s）', async navigation => {
+        const api = vi.fn(async url => url === '/watch/banner' ? {banner: items.slice(1)} : {class: [], list: [{vod_id:'one',vod_name:'脚本推荐'}], banner: url.endsWith('/a') ? items.slice(0,1) : undefined});
+        const sources = [{id:'a',name:'甲',enabled:true,navigation}, {id:'b',name:'乙',enabled:true,searchable:true,navigation:!navigation}];
         wrapper = mount(WatchApp, {props:{sources,api},global:{plugins:[{install:registerUI}]},attachTo:document.body});
         await flushPromises(); expect(wrapper.find('.watch-carousel-title').text()).toBe('热播甲');
         expect(wrapper.find('.watch-video-card').text()).toContain('脚本推荐'); expect(api.mock.calls.some(([url])=>url==='/watch/banner')).toBe(false);
@@ -40,7 +40,21 @@ describe('首页轮播交互', () => {
         expect(api.mock.calls.filter(([url])=>url==='/watch/banner')).toHaveLength(1);
         expect(wrapper.find('.watch-carousel-title').text()).toBe('热播乙');
     });
-    it('导航脚本没有轮播时不混入内置轮播，推荐仍可点击全源搜索', async () => {
+    it('系统推荐延迟返回时不覆盖新源的自定义轮播', async () => {
+        let respond;
+        const api = vi.fn(url => url === '/watch/banner' ? new Promise(resolve => { respond = resolve; })
+            : Promise.resolve({class: [], list: [], banner: url.endsWith('/a') ? undefined : items.slice(0,1)}));
+        const sources = [{id:'a',enabled:true}, {id:'b',enabled:true}];
+        wrapper = mount(WatchApp, {props:{sources,api},global:{plugins:[{install:registerUI}]}});
+        await flushPromises();
+        history.replaceState({}, '', '/watch?source=b');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await flushPromises();
+        respond({banner: items.slice(1)});
+        await flushPromises();
+        expect(wrapper.get('.watch-carousel-title').text()).toBe('热播甲');
+    });
+    it('显式返回空数组隐藏轮播，推荐仍可点击全源搜索', async () => {
         const api = vi.fn(async url => url.startsWith('/watch/search') ? {groups:[]} : {class:[],list:[{vod_id:'one',vod_name:'脚本推荐'}],banner:[]});
         wrapper = mount(WatchApp,{props:{sources:[{id:'a',name:'导航',enabled:true,navigation:true}],api},global:{plugins:[{install:registerUI}]},attachTo:document.body});
         await flushPromises();expect(wrapper.find('.watch-carousel').exists()).toBe(false);

@@ -8,8 +8,7 @@ export const token = () => randomBytes(24).toString('base64url');
 const stableId = text => createHash('sha256').update(text).digest('hex').slice(0, 16);
 export const metadata = (code, name) => {
     const title = code.match(/(?:title|标题)\s*:\s*['"]([^'"\n]+)['"]/)?.[1] || name;
-    return {title, ...sourceCapabilities(code),
-        navigation: /\bnavigation\s*:\s*(?:true|1)\b/i.test(code)};
+    return {title, navigation: false, ...sourceCapabilities(code)};
 };
 const defaults = () => ({version: 2, scripts: [], instances: [], subscriptions: [], settings: {
     env: {}, parses: [], lives: [], jsonPublic: false, allowPrivateTargets: true, targetAllowlist: [],
@@ -180,7 +179,7 @@ export class Store {
             catch (error) { if (['ENOENT', 'EISDIR', 'EACCES', 'EPERM'].includes(error.code)) continue; throw error; }
             const capabilities = sourceCapabilities(code);
             if (this.state.instances.some(item => item.scriptId === script.id &&
-                (item.searchable !== capabilities.searchable || item.filterable !== capabilities.filterable))) updates.set(script.id, capabilities);
+                Object.keys(capabilities).some(key => item[key] !== capabilities[key]))) updates.set(script.id, capabilities);
         }
         if (updates.size) await this.mutate(state => {
             for (const item of state.instances) if (updates.has(item.scriptId)) Object.assign(item, updates.get(item.scriptId));

@@ -13,7 +13,7 @@ import {pathToFileURL} from 'url';
 import dotenv from 'dotenv';
 import {Store, token} from './store.js';
 import {Runner} from './runner.js';
-import {ROOT, ENGINE_DIRS, EXTENSIONS, sourceAvailable, watchHomeSourceId, inside, validFilename} from './paths.js';
+import {ROOT, ENGINE_DIRS, EXTENSIONS, sourceAvailable, sourceSearchable, watchHomeSourceId, inside, validFilename} from './paths.js';
 import {createAuth} from './auth.js';
 import {buildSubscription, authorizedSubscription, uniqueSubscriptionByToken} from './subscriptions.js';
 import {buildContext} from './context.js';
@@ -346,9 +346,7 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
             homeRevision: executor.revision(), script: {engine: 'dr3'},
         }));
     });
-    // Aggregate search for navigation-style sources (e.g. a hot-list source that
-    // links each item to the other enabled search sources). Only searchable,
-    // non-navigation sources are queried; failures and timeouts are partial.
+    // Search each eligible source once. Its navigation flag only affects browsing.
     const AGGREGATE_LIMIT = 12, AGGREGATE_TIMEOUT = 30000, AGGREGATE_CACHE_MS = 30000;
     const SEARCH_STREAM_TYPE = 'application/x-ndjson';
     const aggregateCache = new Map();
@@ -399,8 +397,8 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
         const requested = typeof request.query.sources === 'string' && request.query.sources
             ? new Set(request.query.sources.split(',').map(value => value.trim()).filter(Boolean))
             : null;
-        const candidates = store.state.instances.filter(instance => instance.enabled && instance.searchable && !instance.navigation &&
-            sourceAvailable(store.state, instance) && (!requested || requested.has(instance.id)));
+        const candidates = store.state.instances.filter(instance => sourceSearchable(store.state, instance) &&
+            (!requested || requested.has(instance.id)));
         const selected = candidates.slice(0, AGGREGATE_LIMIT);
         const cacheKey = `${wd}|${pg}|${candidates.map(instance => instance.id).join(',')}`;
         const cached = aggregateCache.get(cacheKey);

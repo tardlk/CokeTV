@@ -1,5 +1,5 @@
 import {SOURCE_TIMEOUT} from './runtime-defaults.js';
-import {MAX_EPISODE_ID, navigationCards, navigationDetail, navigationEpisode} from './cat-navigation.js';
+import {MAX_EPISODE_ID, navigationCards, navigationDetail, navigationEpisode, searchCards, searchCardId} from './cat-navigation.js';
 import {sourceAvailable} from './paths.js';
 import fs from 'node:fs/promises';
 import {createHash} from 'node:crypto';
@@ -82,9 +82,11 @@ export function registerCatSubscriptions(app, {store, baseUrl, execute, play, se
         } else if (action === 'detail') {
             const values = Array.isArray(body.id) ? body.id : [body.id];
             if (!values.length || values.length > 100) throw fail('影片 ID 无效');
-            query = {ac: 'detail', ids: values.map(value => text(String(value ?? ''), '影片 ID')).join(',')};
+            detailIds = values.map(value => String(value ?? ''));
+            // Apply the size limit to the original IDs, excluding adapter tags.
+            query = {ac: 'detail', ids: detailIds.map(id =>
+                text(resolved.instance.navigation ? searchCardId(id) ?? id : id, '影片 ID')).join(',')};
             if (query.ids.length > 10000) throw fail('影片 ID 超过限制');
-            detailIds = values.map(value => String(value));
         } else if (action === 'search') {
             if (!resolved.instance.searchable) throw fail('此源不支持搜索', 409);
             query = {wd: text(body.wd, '搜索内容', 200), pg: Math.max(1, parseInt(body.page, 10) || 1)};
@@ -100,7 +102,7 @@ export function registerCatSubscriptions(app, {store, baseUrl, execute, play, se
         } else throw fail('方法不存在', 404);
         if (detailIds && resolved.instance.navigation) {
             app.activity?.bind(request, resolved.instance, query, sub);
-            return navigationDetail(request, store, sub, execute, detailIds);
+            return navigationDetail(request, store, sub, execute, detailIds, resolved);
         }
         if (detailIds) {
             // Some compatible engines accept only the first ID. Aggregate here
@@ -114,6 +116,7 @@ export function registerCatSubscriptions(app, {store, baseUrl, execute, play, se
             return {list};
         }
         const data = await execute(request, resolved, query, sub);
+        if (action === 'search') return resolved.instance.navigation ? searchCards(data) : data;
         const result = resolved.instance.navigation ? navigationCards(data) : data;
         return action === 'homeVod' ? {list: result.list || []} : result;
     });

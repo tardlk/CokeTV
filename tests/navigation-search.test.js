@@ -22,7 +22,7 @@ const searchSource = (title, prefix, fail = false) => `export default {
     },
 };`;
 
-test('导航源标记可见，聚合搜索只查可搜索的非导航源并按源分组', async t => {
+test('导航源标记可见，聚合搜索跳过未开启搜索的源并按源分组', async t => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'coketv-nav-search-'));
     const app = await createApp({directory});
     t.after(async () => { await app.close(); await fs.rm(directory, {recursive: true, force: true}); });
