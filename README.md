@@ -33,7 +33,7 @@ Compose 挂载 `./data:/app/data`，默认端口 54058。支持 `PUID`/`PGID`（
 
 ## 观影、订阅和网盘
 
-- 网页支持浏览、搜索、详情、多线路选集和播放。管理后台从 `/admin` 进入。
+- 网页支持浏览、搜索、详情、多线路选集和播放。通过 `/admin` 进入后台，在“源管理”的“首页”列选择一个已启用的源。未指定或该源不可用时，首页回退到第一个可用源。
 - 每条订阅选择启用源并排序。TVBox 入口 `/tvbox/<Token>`，统一输出服务器 type4 API；猫影视入口 `/cat/<Token>/index.js.md5`，由轻量连接程序调用服务器，不下发源脚本或 ENV。
 - 115、光鸭账号在管理后台配置，凭据仅保存在服务器。分享目录展开及播放由统一网盘模块处理，默认客户端直连临时媒体地址；显式代理继续受鉴权和出口策略约束。
 - 后台“运行维护”页可查看运行日志、立即创建并下载 data 快照。日志同时写 `data/logs/`（5 MiB 轮转）和 stdio，URL/JSON 中的令牌、Cookie 与授权头在写盘前脱敏；快照每 24 小时自动创建、保留最近 7 份，含管理凭据、网盘授权，应按私密数据处理。
@@ -80,12 +80,12 @@ Linux NAS 使用 `network_mode: host` 时，CokeTV 直接监听 NAS 网络；移
 
 搜索和筛选由脚本声明自动决定，管理列表只读展示，不再提供独立开关。在 `rule`（其次 `meta`）中填写 `searchable: 1`、`filterable: 1` 表示支持，`0` 或 `false` 表示不支持；搜索也接受 `2`，布尔 `true` 等同开启。导入、保存脚本及升级启动时会同步已有源，包括同一脚本关联的多个源。原来的名称、启用状态、参数、ENV 和订阅保持不变；旧管理客户端传入的能力字段不再覆盖脚本。未声明或无法静态判断时保留兼容默认值：搜索开启、筛选关闭，建议脚本明确填写常量。
 
-后台新建、上传和编辑统一使用 drpy3，不再选择执行引擎。一个最小源为：
+后台新建、上传和编辑统一使用 drpy3。下面的最小示例只声明一个分类。完整示例见[快速开始](docs/SOURCE_DEVELOPMENT.md#快速开始)。
 
 ```js
 export default {
     meta: {title: '我的源', lang: 'dr3'},
-    rule: {host: '', class_name: '电影', class_url: 'movie'},
+    rule: {host: 'https://example.invalid', class_name: '电影', class_url: 'movie', searchable: 0, filterable: 0},
 };
 ```
 
@@ -146,7 +146,7 @@ jx/解析.js
 
 可配置外部 JSON/网页解析地址。`jx/` 内的本地解析脚本须改为 drpy3 格式，入口使用 `play(ctx, flag, id)`；旧 drpyS `jx` 脚本不会由旧引擎执行。FTP/WebDAV 辅助网关按需启动，继续要求对应身份与出口权限。
 
-参数文件 `/json/*` 默认私有；管理员、有效订阅与内部调用可按权限读取。匿名媒体及订阅出口禁止私网/回环/链路本地/元数据；管理员/内部源的可信出口受 `allowPrivateTargets` 和 `targetAllowlist` 控制。这些策略在后台保留，设置页不再显示“代理与参数安全”模块；保存其他设置不会重置已有策略。高级部署的信任边界见 `SECURITY.md`。
+参数文件 `/json/*` 默认私有；管理员、有效订阅与内部调用可按权限读取。匿名媒体及订阅出口禁止私网/回环/链路本地/元数据；管理员/内部源的可信出口受 `allowPrivateTargets` 和 `targetAllowlist` 控制。这些策略保留在服务端，保存其他设置不会重置已有策略。高级部署的信任边界见 `SECURITY.md`。
 
 ## 从多引擎版本升级
 
@@ -200,5 +200,5 @@ CokeTV 按根目录 GPL-3.0 分发。唯一源执行引擎取自 [hjdhnx/drpy3](
 
 - [CokeTV 源脚本开发手册](docs/SOURCE_DEVELOPMENT.md) · [快速开始](docs/SOURCE_DEVELOPMENT.md#快速开始) · [脚本 API](docs/SOURCE_DEVELOPMENT.md#脚本-api) · [SDK 参考](docs/SOURCE_DEVELOPMENT.md#sdk-参考) · [HTTP API](docs/SOURCE_DEVELOPMENT.md#http-api)
 - [SECURITY.md](SECURITY.md)：信任边界、鉴权、SSRF、依赖审计与部署建议。
-- [docs/AI_HANDOFF.md](docs/AI_HANDOFF.md)：架构、版本/镜像、发布验收、网盘开发契约。
+- [AI 交接](docs/AI_HANDOFF.md) · [代码与测试索引](docs/AI_HANDOFF.md#代码与测试索引) · [问题定位](docs/AI_HANDOFF.md#常见问题的定位顺序) · [发布记录](docs/AI_HANDOFF.md#发布记录)
 - [AGENTS.md](AGENTS.md)：AI 接手约定与用户已确认的产品决策。
