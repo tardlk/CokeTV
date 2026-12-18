@@ -33,6 +33,10 @@ beforeEach(()=>{
             state.scripts=state.scripts.filter(script=>!ids.includes(script.id));state.instances=state.instances.filter(item=>!ids.includes(item.scriptId));
             for(const sub of state.subscriptions)sub.instances=sub.instances.filter(id=>!removed.includes(id));
         }
+        if(url==='/admin/instances/order'&&options.method==='PUT'){
+            state.instances=payload.ids.map(id=>state.instances.find(item=>item.id===id));
+            return {ok:true,status:200,json:async()=>({homeSourceId:state.homeSourceId})};
+        }
         if(url.startsWith('/admin/instances/')&&options.method==='PUT'){
             if(url.endsWith('/home')){
                 state.homeSourceId=url.split('/').at(-2);
@@ -53,6 +57,42 @@ beforeEach(()=>{
 afterEach(()=>{wrapper?.unmount();document.body.innerHTML='';sessionStorage.clear();history.replaceState({},'','/');vi.unstubAllGlobals();});
 
 describe('shadcn 控制台绑定',()=>{
+    it('拖动手柄只调整搜索结果，保留未显示源的位置与勾选状态',async()=>{
+        state.instances[1].name='其他';
+        state.instances.push({...state.instances[0],id:'c',name:'源C'});
+        state.scripts.push({id:'unused',name:'源D',file:'unused.js',engine:'dr3'});
+        await start();
+        await wrapper.get('[aria-label="搜索源"]').setValue('源');
+        await wrapper.get('[aria-label="选择源A"]').trigger('click');
+        const rows=wrapper.findAll('tbody tr');
+        expect(rows).toHaveLength(3);
+        expect(wrapper.findAll('.source-grip')).toHaveLength(2);
+        rows.forEach((row,i)=>row.element.getBoundingClientRect=()=>({top:150+i*50,bottom:200+i*50,height:50}));
+        const handle=wrapper.get('.source-grip').element;
+        handle.setPointerCapture=vi.fn();
+        handle.hasPointerCapture=()=>false;
+        const pointer=(type,clientY)=>handle.dispatchEvent(Object.assign(new Event(type),{clientY,button:0,pointerId:1,isPrimary:true}));
+        pointer('pointerdown',175);pointer('pointermove',225);pointer('pointercancel',225);
+        expect(requests.some(r=>r.url.endsWith('/order'))).toBe(false);
+        pointer('pointerdown',175);pointer('pointermove',225);pointer('pointerup',225);
+        await flushPromises();
+        expect(requests.at(-1)).toEqual({url:'/admin/instances/order',method:'PUT',payload:{previous:['a','b','c'],ids:['c','b','a']}});
+        await wrapper.get('[aria-label="搜索源"]').setValue('');
+        expect(wrapper.findAll('.source-title-button').map(b=>b.text())).toEqual(['源C','其他','源A']);
+        expect(wrapper.get('[aria-label="选择源A"]').attributes('aria-checked')).toBe('true');
+    });
+    it('方向键排序保留焦点，保存失败时恢复原序',async()=>{
+        await start();
+        const handle=wrapper.get('.source-grip');
+        await handle.trigger('keydown',{key:'ArrowDown'});
+        await flushPromises();
+        expect(document.activeElement).toBe(handle.element);
+        expect(wrapper.findAll('.source-title-button').map(b=>b.text())).toEqual(['源B','源A']);
+        fetch.mockResolvedValueOnce({ok:false,status:409,json:async()=>({error:'源列表已变化'})});
+        await handle.trigger('keydown',{key:'ArrowUp'});
+        await flushPromises();
+        expect(wrapper.findAll('.source-title-button').map(b=>b.text())).toEqual(['源B','源A']);
+    });
     it('首页列切换唯一默认源，停用源无法选择',async()=>{
         state.homeSourceId='a';
         state.instances.push({...state.instances[0],id:'c',name:'源C'});
@@ -238,6 +278,13 @@ describe('shadcn 控制台绑定',()=>{
         await wrapper.find('[aria-label="搜索源"]').setValue('');
         await wrapper.find('[aria-label="每页条数"]').setValue('50');await flushPromises();
         expect(wrapper.findAll('tbody tr')).toHaveLength(23);
+        await wrapper.get('[aria-label="每页条数"]').setValue('20');
+        await wrapper.get('[aria-label="下一页"]').trigger('click');
+        await wrapper.get('.source-grip').trigger('keydown',{key:'ArrowDown'});
+        await flushPromises();
+        expect(state.instances.slice(19).map(s=>s.name)).toEqual(['源19','源21','源20','源22']);
+        await wrapper.get('[aria-label="每页条数"]').setValue('0');
+        expect(wrapper.findAll('.source-grip')).toHaveLength(23);
     });
     it('搜索和筛选由脚本声明，只读展示能力',async()=>{
         await start();

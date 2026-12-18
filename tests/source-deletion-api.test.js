@@ -23,6 +23,51 @@ async function environment(t) {
     return {app, headers, upload};
 }
 
+test('源排序持久化，更新保留位置，新增与导入追加到末尾，订阅和指定首页独立', async t => {
+    const {app, headers, upload} = await environment(t);
+    const [a, b, c] = await Promise.all(['a', 'b', 'c'].map(async name =>
+        (await app.store.saveScript('dr3', name + '.js', code)).id));
+    await app.store.mutate(state => {
+        state.homeSourceId = a;
+        state.instances[1].enabled = false;
+        state.instances[1].params = 'keep';
+        state.subscriptions[0].instances = [a, c];
+    });
+    const previous = [a, b, c];
+    const order = (ids, auth = headers) => app.inject({
+        method: 'PUT', url: '/admin/instances/order', headers: auth, payload: {previous, ids},
+    });
+    assert.equal((await order([c, b, a], {})).statusCode, 401);
+    for (const bad of [[a, b], [a, a, c], [a, b, 'unknown'], null])
+        assert.equal((await order(bad)).statusCode, 400);
+    const result = await order([c, b, a]);
+    assert.equal(result.statusCode, 200);
+    assert.equal(result.json().homeSourceId, a);
+    assert.equal((await order([b, c, a])).statusCode, 409);
+    const visible = (await app.inject('/watch/sources')).json();
+    assert.deepEqual(visible.map(item => item.id), [c, a]);
+    assert.equal(visible.find(item => item.home).id, a);
+    const search = (await app.inject('/watch/search?wd=sample')).json();
+    assert.deepEqual(search.groups.map(group => group.source.id), [c, a]);
+    const created = await app.inject({method: 'POST', url: '/admin/scripts/create', headers, payload: {name: 'd'}});
+    assert.equal(created.statusCode, 200);
+    const added = await upload('e.js');
+    assert.equal(added.statusCode, 200);
+    assert.equal((await upload('a.js')).statusCode, 200);
+    const zip = new AdmZip();
+    zip.addFile('b.js', Buffer.from(code));
+    zip.addFile('f.js', Buffer.from(code));
+    const imported = await upload('sources.zip', zip.toBuffer());
+    assert.equal(imported.statusCode, 200);
+    assert.equal(imported.json().added, 1);
+    assert.equal((await order(previous)).statusCode, 409);
+    const saved = JSON.parse(await fs.readFile(app.store.stateFile, 'utf8'));
+    const last = saved.scripts.find(script => script.file === 'f.js').id;
+    assert.deepEqual(saved.instances.map(item => item.id), [c, b, a, created.json().id, added.json().id, last]);
+    assert.equal(saved.instances[1].params, 'keep');
+    assert.deepEqual(saved.subscriptions[0].instances, [a, c]);
+});
+
 test('真实上传接口：真删除后同名重传创建新源，不恢复原订阅范围或重复创建', async t => {
     const {app, headers, upload} = await environment(t);
     const first = await upload(); assert.equal(first.statusCode, 200, first.body);

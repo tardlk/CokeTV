@@ -596,6 +596,19 @@ export async function createApp({directory, netdiskRequest, guangyaRequest, bann
         if (typeof body.params !== 'string' || body.params.length > 50000) throw fail('参数必须为文本，且小于 50KB');
         return {name: body.name.trim(), params: body.params, enabled: !!body.enabled};
     };
+    app.put('/admin/instances/order', async request => {
+        const {previous, ids} = request.body || {};
+        if (!Array.isArray(previous) || !Array.isArray(ids) || ids.length !== previous.length ||
+            new Set(ids).size !== ids.length) throw fail('源排序列表无效');
+        return store.mutate(state => {
+            if (previous.length !== state.instances.length || state.instances.some((item, i) => item.id !== previous[i]))
+                throw fail('源列表已变化，请刷新后重新排序', 409);
+            const byId = new Map(state.instances.map(item => [item.id, item]));
+            if (ids.some(id => !byId.has(id))) throw fail('排序包含未知源');
+            state.instances = ids.map(id => byId.get(id));
+            return {homeSourceId: watchHomeSourceId(state)};
+        });
+    });
     app.put('/admin/instances/:id', async request => {
         const fields = instanceFields(request.body || {});
         const result = await store.mutate(state => {

@@ -1,9 +1,10 @@
 <script>
-import {ref, computed, onMounted, onBeforeUnmount, defineAsyncComponent} from 'vue';
+import {ref, computed, onMounted, onBeforeUnmount, defineAsyncComponent, nextTick} from 'vue';
 import Icon from './Icon.vue';
 import SubscriptionPicker from './SubscriptionPicker.vue';
 import AppNavigation from './AppNavigation.vue';
 import {sourceStatus} from './engine-labels.js';
+import {sourceOrder, useSourceDrag} from './source-order.js';
 import {Toaster, toast} from 'vue-sonner';
 import {initializeNavigation, pushRoute, replaceRoute, routePosition, routeURL} from './navigation.js';
 const SourceWorkspace=defineAsyncComponent(()=>import('./SourceWorkspace.vue'));
@@ -154,8 +155,32 @@ export default {
         const scriptRows = computed(() => [...sources.value, ...(state.value?.scripts || []).filter(script => !sources.value.some(source => source.scriptId === script.id)).map(script => ({id:script.id,scriptId:script.id,name:script.name || script.file,script,orphan:true,enabled:false}))]);
         const filtered = computed(() => scriptRows.value.filter(source => (engine.value === 'all' || sourceStatus(source.script?.engine) === engine.value) &&
             `${source.name} ${source.script?.file}`.toLowerCase().includes(query.value.toLowerCase())));
-        const totalPages = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize.value)));
-        const visible = computed(() => filtered.value.slice((Math.min(currentPage.value, totalPages.value) - 1) * pageSize.value, Math.min(currentPage.value, totalPages.value) * pageSize.value));
+        const totalPages = computed(() => pageSize.value ? Math.max(1, Math.ceil(filtered.value.length / pageSize.value)) : 1);
+        const visible = computed(() => {
+            if (!pageSize.value) return filtered.value;
+            const end = Math.min(currentPage.value, totalPages.value) * pageSize.value;
+            return filtered.value.slice(end - pageSize.value, end);
+        });
+        const sortableCount = computed(() => visible.value.filter(row => !row.orphan).length);
+        function moveSource(from, to, handle) {
+            if (busy.value || from === to || to < 0 || to >= sortableCount.value) return;
+            const current = state.value, original = current.instances;
+            const byId = new Map(original.map(item => [item.id, item]));
+            const ids = sourceOrder(original, visible.value, from, to);
+            return action(async () => {
+                current.instances = ids.map(id => byId.get(id));
+                try {
+                    const result = await api('/admin/instances/order', {previous: [...byId.keys()], ids}, 'PUT');
+                    current.homeSourceId = result.homeSourceId;
+                } catch (error) {
+                    current.instances = original;
+                    throw error;
+                } finally {
+                    if (handle) await nextTick(() => handle.focus());
+                }
+            }, '源顺序已保存');
+        }
+        const sorting = useSourceDrag(visible, moveSource);
         const enabledCount = computed(() => sources.value.filter(s => s.enabled).length);
         function toggle(id) { selected.value = selected.value.includes(id) ? selected.value.filter(s => s !== id) : [...selected.value, id]; }
         function selectVisible() { const all = visible.value.every(s => selected.value.includes(s.id)); for (const source of visible.value) if (all ? selected.value.includes(source.id) : !selected.value.includes(source.id)) toggle(source.id); }
@@ -243,6 +268,7 @@ export default {
         onMounted(async () => { window.addEventListener('popstate', syncWatch); await syncWatch(); });
         onBeforeUnmount(() => window.removeEventListener('popstate', syncWatch));
         return {workspace,removeSelected,publicSources,watchLoading,watchError,watchApi,loadWatch,watching,openWatch,requiresSetup,accessLoading,newPassword,confirmPassword,createPassword,requestFile,renameSource,saveName,pageSize,openLinks,modalTitle, workspaceSource, closeWorkspace, api, state, page, query, engine, selected, currentPage, totalPages, visible, filtered, sources, scriptRows, enabledCount, auth, login, loginError, busy, modal, form, confirming,
+            sorting, drag: sorting.drag, moveSource, sortableCount,
             action, signIn, toggle, selectVisible, switchSource, setHomeSource, batch, editScript, newScript, saveScript, upload, removeSource, openSubscription, saveSubscription, subscriptionUrl, catSubscriptionUrl, copy, preview, deleteSub, resetToken, logout, acceptConfirm, load, download, appVersion};
     }
 };
@@ -277,9 +303,24 @@ export default {
           <div v-if="selected.length" class="selection-tools"><span>已选择 {{selected.length}} 个源</span><Button variant="outline" size="sm" :disabled="busy||!selected.some(id=>sources.some(source=>source.id===id))" @click="action(()=>batch(true),'已启用')">启用</Button><Button variant="outline" size="sm" :disabled="busy||!selected.some(id=>sources.some(source=>source.id===id))" @click="action(()=>batch(false),'已停用')">停用</Button><Button variant="destructive" size="sm" :disabled="busy" @click="removeSelected"><Icon name="trash" data-icon="inline-start" />删除</Button><Button variant="ghost" size="sm" :disabled="busy" @click="selected=[]">取消选择</Button></div>
           <div class="source-table"><Table><TableHeader><TableRow>
             <TableHead class="select-column"><Checkbox :model-value="visible.length>0&&visible.every(s=>selected.includes(s.id))" aria-label="选择当前页" @update:model-value="selectVisible" /></TableHead><TableHead class="name-column">名称</TableHead><TableHead class="state-column">状态</TableHead><TableHead class="capability-column">首页</TableHead><TableHead class="capability-column">搜索</TableHead><TableHead class="capability-column">筛选</TableHead><TableHead class="action-column">操作</TableHead>
-          </TableRow></TableHeader><TableBody><TableRow v-for="source in visible" :key="source.id" :data-state="selected.includes(source.id)?'selected':undefined">
+          </TableRow></TableHeader><TableBody :class="{'sorting-sources':drag}">
+          <TableRow v-for="(source,index) in visible" :key="source.id" :data-state="selected.includes(source.id)?'selected':undefined"
+            :data-source-id="source.orphan?undefined:source.id" :class="{'moving-source':drag?.from===index}" :style="sorting.rowStyle(index)">
             <TableCell><Checkbox :model-value="selected.includes(source.id)" :aria-label="'选择'+source.name" @update:model-value="toggle(source.id)" /></TableCell>
-            <TableCell><div class="source-name"><span v-if="source.orphan">{{source.name}}</span><button v-else class="source-title-button" :title="'单击重命名 · '+source.script?.file" @click="renameSource(source)">{{source.name}}</button></div></TableCell>
+            <TableCell><div class="source-name">
+              <span v-if="source.orphan">{{source.name}}</span>
+              <template v-else>
+                <button class="source-grip" type="button" :aria-label="'拖动排序 '+source.name" title="拖动排序，或按 ↑ / ↓ 移动"
+                  :disabled="sortableCount<2" :aria-disabled="busy||sortableCount<2"
+                  @pointerdown="!busy && sorting.start($event,index)" @pointermove="sorting.update" @pointerup="sorting.finish"
+                  @pointercancel="sorting.cancel" @lostpointercapture="sorting.cancel"
+                  @keydown.up.prevent="moveSource(index,index-1,$event.currentTarget)"
+                  @keydown.down.prevent="moveSource(index,index+1,$event.currentTarget)">
+                  <Icon name="grip" :size="16" />
+                </button>
+                <button class="source-title-button" :title="'单击重命名 · '+source.script?.file" @click="renameSource(source)">{{source.name}}</button>
+              </template>
+            </div></TableCell>
             <TableCell><div class="flex items-center gap-2"><Switch :model-value="source.enabled" :aria-label="(source.enabled?'停用':'启用')+source.name" :disabled="busy||source.orphan||source.migrationRequired||source.script?.engine!=='dr3'" @update:model-value="action(()=>switchSource(source))" /><Badge v-if="source.orphan" variant="secondary">未使用</Badge><Badge v-else-if="source.migrationRequired||source.script?.engine!=='dr3'" variant="secondary">待迁移</Badge><Badge v-else-if="source.navigation" variant="outline">点击跨源搜索</Badge></div></TableCell>
             <TableCell><input type="radio" name="watch-home-source" class="home-source-radio"
               :aria-label="'将'+source.name+'设为首页源'" :checked="source.id===state.homeSourceId"
@@ -289,7 +330,7 @@ export default {
             <TableCell><span class="text-xs text-muted-foreground" title="由脚本声明">{{source.orphan||source.migrationRequired?'—':source.filterable?'支持':'—'}}</span></TableCell>
             <TableCell><div class="row-actions"><Button variant="ghost" size="icon-sm" aria-label="编辑" title="编辑脚本" :disabled="source.orphan" @click="action(()=>editScript(source))"><Icon name="code" :size="16" /></Button><Button variant="ghost" size="icon-sm" aria-label="删除脚本" title="删除脚本" @click="removeSource(source)"><Icon name="trash" :size="16" /></Button></div></TableCell>
           </TableRow><TableRow v-if="!visible.length"><TableCell colspan="7"><Empty><EmptyHeader><EmptyMedia variant="icon"><Icon name="search" /></EmptyMedia><EmptyTitle>没有匹配的源</EmptyTitle><EmptyDescription>调整筛选条件，或导入一个脚本。</EmptyDescription></EmptyHeader></Empty></TableCell></TableRow></TableBody></Table></div>
-          <footer class="table-foot"><span>共 {{filtered.length}} 条<span class="source-totals"> · {{state.scripts.length}} 个脚本 · {{enabledCount}} 个启用</span></span><div class="pagination"><NativeSelect v-model.number="pageSize" aria-label="每页条数" @update:model-value="currentPage=1"><option :value="20">20 条/页</option><option :value="50">50 条/页</option><option :value="100">100 条/页</option></NativeSelect><Button variant="ghost" size="icon-sm" aria-label="上一页" :disabled="currentPage<=1" @click="currentPage--"><Icon name="left" /></Button><Button v-for="n in totalPages" :key="n" v-show="Math.abs(n-currentPage)<3||n===1||n===totalPages" :variant="n===currentPage?'default':'ghost'" size="icon-sm" :aria-label="'第'+n+'页'" @click="currentPage=n">{{n}}</Button><Button variant="ghost" size="icon-sm" aria-label="下一页" :disabled="currentPage>=totalPages" @click="currentPage++"><Icon name="right" /></Button></div></footer>
+          <footer class="table-foot"><span>共 {{filtered.length}} 条<span class="source-totals"> · {{state.scripts.length}} 个脚本 · {{enabledCount}} 个启用</span></span><div class="pagination"><NativeSelect v-model.number="pageSize" aria-label="每页条数" @update:model-value="currentPage=1"><option :value="20">20 条/页</option><option :value="50">50 条/页</option><option :value="100">100 条/页</option><option :value="0">全部显示</option></NativeSelect><Button variant="ghost" size="icon-sm" aria-label="上一页" :disabled="currentPage<=1" @click="currentPage--"><Icon name="left" /></Button><Button v-for="n in totalPages" :key="n" v-show="Math.abs(n-currentPage)<3||n===1||n===totalPages" :variant="n===currentPage?'default':'ghost'" size="icon-sm" :aria-label="'第'+n+'页'" @click="currentPage=n">{{n}}</Button><Button variant="ghost" size="icon-sm" aria-label="下一页" :disabled="currentPage>=totalPages" @click="currentPage++"><Icon name="right" /></Button></div></footer>
         </template>
         <template v-else-if="page==='subscriptions'">
           <h1 class="sr-only">订阅管理</h1><div class="subscription-toolbar"><Button size="sm" @click="openSubscription()"><Icon name="plus" />新建订阅</Button></div>

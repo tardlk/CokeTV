@@ -50,6 +50,7 @@ demo_dir="$(mktemp -d)" && HOST=127.0.0.1 PORT=54059 DATA_DIR="$demo_dir" npm st
 | 任务 | 入口及关键文件 | 优先看的测试 |
 |---|---|---|
 | 入口、鉴权、路由、监听 | `src/server.js`、`src/auth.js`、`src/origin.js`、`src/listen.js` | `tests/access.test.js`、`tests/admin-origin.test.js`、`tests/listen.test.js` |
+| 源排序 | `web/source-order.js`、`web/App.vue`、`src/server.js` 的 `PUT /admin/instances/order`，顺序保存在 `state.instances`，订阅独立排序 | `tests/ui/console.test.js`、`tests/source-deletion-api.test.js` |
 | 管理台、脚本编辑与导入 | `web/App.vue`、`web/SourceWorkspace.vue`、`src/sources.js`、`src/store.js`、`src/source-capabilities.js` | `tests/ui/console.test.js`、`tests/ui/workspace.test.js`、`tests/source-deletion.test.js` |
 | 首页、搜索、封面 | `web/WatchApp.vue`、`web/WatchPoster.vue`、`src/home-cache.js`、`src/source-covers.js`、`src/poster-image.js` | `tests/home-cache.test.js`、`tests/navigation-search.test.js`、`tests/source-covers.test.js` |
 | 源执行与超时 | `src/runner.js`、`src/source-queue.js`、`src/worker.js`、`src/drpy3.js`、`src/drpy3-loader.mjs` | `tests/drpy3.test.js`、`tests/runner-pool.test.js`、`tests/source-scheduling.test.js` |
